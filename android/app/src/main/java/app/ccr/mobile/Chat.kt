@@ -1,0 +1,220 @@
+package app.ccr.mobile
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.*
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.*
+import androidx.compose.ui.draw.*
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.*
+import androidx.compose.ui.text.font.*
+import androidx.compose.ui.text.style.*
+import androidx.compose.ui.unit.*
+import com.composables.icons.lucide.*
+import kotlinx.serialization.json.*
+
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import kotlinx.coroutines.launch
+import java.time.*
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+@Composable fun ColumnScope.Chat(s: CompanionState, keyboard: Boolean) {
+    val state = rememberLazyListState()
+    val last = s.latest
+    val notes = s.data("life/mood").rows("notes").associate { it.str("message_id") to it.str("label") }
+    val date = if (s.demo) LocalDate.of(2026, 6, 14) else LocalDate.now()
+    val label = DateTimeFormatter.ofPattern("MMMM d, EEEE", Locale.ENGLISH)
+    val focus = LocalFocusManager.current
+    val nearBottom by remember { derivedStateOf { state.firstVisibleItemIndex <= 1 } }
+    val expanded = remember { mutableStateMapOf<String, Boolean>() }
+    val draft = s.partial?.text
+    LaunchedEffect(s.lines.lastOrNull()?.id, keyboard, draft, s.plus) {
+        if (nearBottom || s.lines.lastOrNull()?.mine == true) state.scrollToItem(0)
+    }
+    if (s.sync.isNotBlank()) {
+        Txt(s.sync + " · 点此重连", 13, Accent, Modifier.align(Alignment.CenterHorizontally)
+            .clickable { s.reconnect++ }.padding(6.dp))
+    }
+    Box(Modifier.fillMaxWidth().weight(1f)) {
+        LazyColumn(Modifier.fillMaxSize().padding(horizontal=12.dp), state, reverseLayout=true,
+            verticalArrangement = Arrangement.spacedBy(if (s.compact) 9.dp else 15.dp, Alignment.Top),
+            contentPadding = PaddingValues(vertical = 12.dp)) {
+            if (!draft.isNullOrEmpty() || s.workingTurn.isNotEmpty() || s.sending) {
+                item(key="typing") {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Art(0, Modifier.size(s.avatars.dp))
+                        SelectionContainer { Txt(draft ?: "…", s.size, Muted, Modifier.padding(horizontal=12.dp)) }
+                    }
+                }
+            }
+            items(s.lines.asReversed(), key = { "msg-" + it.id }) { line ->
+                val key = line.id + "/" + line.version
+                Column {
+                    Bubble(s, line, expanded[key] == true) { expanded[key] = expanded[key] != true }
+                    notes[line.id]?.takeIf { s.settings.yes("show_notes") || !s.demo }?.let { note ->
+                        Txt("♡  $note", 13, Accent, Modifier.padding(start = (s.avatars + 10).dp)
+                            .clickable { s.sheet = Sheet.MOOD }.padding(vertical=3.dp))
+                    }
+                    if (s.displayUsage && last != null && last.str("message_id") == line.id) {
+                        val alert = when (last.str("range_status")) {
+                            "high" -> "  · 偏高"
+                            "low" -> "  · 偏低"
+                            else -> ""
+                        }
+                        Txt("↑ ${last.count("input")}    ↓ ${last.count("output")}    命中 ${last.pct("cache_ratio")}$alert  ›",
+                            13, if (alert.isBlank()) Muted else Color(0xffa04a4e),
+                            Modifier.padding(start=(s.avatars + 7).dp).clickable { s.sheet = Sheet.USAGE }
+                                .padding(vertical=5.dp))
+                    }
+                }
+            }
+            if (s.more) item { TextButton(onClick = s::older) { Text(if (s.loadingOlder) "读取中…" else "更早的消息") } }
+            item {
+                Row(Modifier.fillMaxWidth().padding(horizontal=14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) { DividerLine() }
+                    Txt((if (s.demo) "离线演示  ·  " else "") + date.format(label), 13, Accent,
+                        Modifier.clickable { s.go(Screen.CONNECT) }.padding(horizontal=14.dp), italic=true)
+                    Box(Modifier.weight(1f)) { DividerLine() }
+                }
+            }
+        }
+        if (!nearBottom) {
+            val scope = rememberCoroutineScope()
+            Surface(Modifier.align(Alignment.BottomCenter).padding(6.dp), shape=CircleShape,
+                color=Color.White, shadowElevation=4.dp) {
+                Glyph(Lucide.ArrowDown, "回到最新") { scope.launch { state.animateScrollToItem(0) } }
+            }
+        }
+    }
+    Composer(s, keyboard)
+    if (s.plus) {
+        val actions = listOf(
+            Triple(Lucide.Camera, "拍照", null), Triple(Lucide.Images, "相册", null),
+            Triple(Lucide.Paperclip, "文件", null), Triple(Lucide.Calendar, "计划", Screen.PLANS),
+            Triple(Lucide.Box, "工具", Screen.TOOLS), Triple(Lucide.Layers, "模型", Screen.MODELS))
+        actions.chunked(3).forEach { group ->
+            Row(Modifier.fillMaxWidth().padding(vertical=7.dp)) {
+                group.forEach { (icon, label, route) ->
+                    Column(Modifier.weight(1f).clickable {
+                        focus.clearFocus()
+                        if (route != null) s.go(route) else s.tell("当前文字接口未开放附件上传")
+                    }, horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(Modifier.size(48.dp).background(Blush, RoundedCornerShape(15.dp)), Alignment.Center) {
+                            Icon(icon, label, Modifier.size(21.dp))
+                        }
+                        Txt(label, 14, modifier=Modifier.padding(top=4.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable fun Bubble(s: CompanionState, line: Line, open: Boolean, toggle: () -> Unit) {
+    val mine = line.mine
+    val shape = RoundedCornerShape(s.radius.dp)
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
+        if (!mine) {
+            Art(0, Modifier.size(s.avatars.dp).clickable(onClickLabel="此刻的心情") {
+                s.load("life/mood")
+                s.sheet = Sheet.MOOD
+            })
+            Spacer(Modifier.width(8.dp))
+        }
+        Column(Modifier.weight(1f, fill=false).padding(start=if (mine) 30.dp else 0.dp,
+            end=if (mine) 0.dp else 30.dp)) {
+            Box {
+                val decorated = Modifier.clip(shape).background(if (mine) Blush else Color.White.copy(alpha=.72f))
+                    .then(if (!mine) Modifier.border(.75.dp, Accent.copy(alpha=.35f), shape) else Modifier)
+                Box(decorated.padding(horizontal=11.dp, vertical=5.dp)) {
+                    SelectionContainer { Txt(line.body, s.size) }
+                }
+                if (line.summary.isNotBlank()) {
+                    Icon(Lucide.Sparkle, if (open) "收起思考摘要" else "展开思考摘要",
+                        Modifier.align(Alignment.TopEnd).offset(16.dp, (-15).dp)
+                            .size(32.dp).clickable(onClick=toggle).padding(8.dp)
+                            .background(if (open) Blush else Paper, CircleShape), tint=Accent)
+                }
+            }
+            if (open && line.summary.isNotBlank()) {
+                Row(Modifier.padding(start=6.dp, top=8.dp).height(IntrinsicSize.Min).clickable(onClick=toggle)) {
+                    Spacer(Modifier.width(2.dp).fillMaxHeight().background(Accent.copy(alpha=.45f)))
+                    Column(Modifier.padding(start=10.dp)) {
+                        Txt("✧  思考摘要  ⌃", 14, Accent)
+                        Txt(line.summary, 14, Muted)
+                    }
+                }
+            }
+        }
+        if (mine) {
+            Spacer(Modifier.width(8.dp))
+            Art(1, Modifier.size(s.avatars.dp))
+        }
+    }
+}
+
+@Composable fun Composer(s: CompanionState, keyboard: Boolean) {
+    val focus = LocalFocusManager.current
+    val controller = LocalSoftwareKeyboardController.current
+    var active by remember { mutableStateOf(false) }
+    val expanded = !s.plus && (active || keyboard || s.composing.isNotEmpty())
+    val shape = RoundedCornerShape(if (expanded) 25.dp else 32.dp)
+    fun clear() { focus.clearFocus(); controller?.hide() }
+    val add: @Composable () -> Unit = {
+        Glyph(if (s.plus) Lucide.X else Lucide.Plus, if (s.plus) "关闭菜单" else "添加") {
+            clear()
+            s.plus = !s.plus
+        }
+    }
+    val buttons: @Composable () -> Unit = {
+        Glyph(Lucide.Mic, "语音输入") { s.tell("可使用系统键盘的语音输入") }
+        val hasText = s.composing.isNotBlank()
+        Box(Modifier.padding(end=5.dp).size(37.dp).clip(CircleShape).background(Accent)
+            .clickable {
+                if (hasText) { s.plus = false; s.send() }
+                else s.tell("语音通话尚未开放")
+            }, Alignment.Center) {
+            Icon(if (hasText) Lucide.ArrowUp else Lucide.AudioLines, if (hasText) "发送" else "语音",
+                Modifier.size(20.dp), tint=Color.White)
+        }
+    }
+    Surface(Modifier.padding(horizontal=12.dp, vertical=6.dp).fillMaxWidth(), shape=shape,
+        shadowElevation=6.dp, color=Color.White, border=BorderStroke(.7.dp, Rule)) {
+        Column(Modifier.padding(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (!expanded) add()
+                BasicTextField(s.composing, { s.composing = it }, Modifier.weight(1f)
+                    .onFocusChanged { active = it.isFocused; if (active) s.plus = false }
+                    .padding(horizontal=if (expanded) 13.dp else 4.dp, vertical=9.dp),
+                    maxLines=if (expanded) 6 else 1, cursorBrush=SolidColor(Accent),
+                    textStyle=LocalTextStyle.current.copy(fontSize=s.size.sp, lineHeight=(s.size * 1.45f).sp),
+                    decorationBox={ field ->
+                        Box {
+                            if (s.composing.isEmpty()) Txt("写点什么…", s.size, Muted)
+                            field()
+                        }
+                    })
+                if (!expanded) buttons()
+            }
+            if (expanded) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    add()
+                    Glyph(Lucide.Box, "网关工具") { clear(); s.go(Screen.TOOLS) }
+                    Spacer(Modifier.weight(1f))
+                    Txt("主模型 ﹀", 14, modifier=Modifier.clickable { clear(); s.go(Screen.MODELS) }.padding(9.dp))
+                    buttons()
+                }
+            }
+        }
+    }
+}

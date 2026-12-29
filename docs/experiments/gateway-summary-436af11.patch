@@ -1,0 +1,54 @@
+--- a/gateway/summarizer.py
++++ b/gateway/summarizer.py
+@@ -531,6 +531,7 @@
+     """
+     from gateway.settings import get as _get
+ 
++    prev_summary = prev_summary or ""
+     conversation_model = ""
+     if _summary_follows_conversation():
+         conversation_model = await _get_conversation_model(default_upstream)
+@@ -594,10 +595,11 @@
+             return text
+         except _RETRYABLE_SUMMARY_EXC as e:
+             last_err = e
++            if used_pool:
++                mark_summary_target_failed(upstream.name, model)
+             if used_pool and idx + 1 < len(targets):
+                 logger.warning("summary_pool: target '%s::%s' failed (%s: %s), marking cooldown and trying next",
+                                upstream.name, model, type(e).__name__, str(e)[:200])
+-                mark_summary_target_failed(upstream.name, model)
+                 continue
+             # 池耗尽或单目标：抛出让上层走 stale fallback
+             raise
+@@ -788,7 +790,7 @@
+         logger.info("BP2 non-stream fallback succeeded (%d chars)", len(text))
+ 
+     # 检测输出被截断或拒绝——两种情况都不能存入 DB
+-    bad_stop = stop_reason in ("length", "max_tokens")
++    bad_stop = stop_reason not in ("end_turn", "stop") or not text.strip()
+     if bad_stop:
+         logger.warning(
+             "⚠️ BP2 summary rejected: stop_reason=%s len=%d. "
+@@ -852,10 +854,11 @@
+             return out
+         except _RETRYABLE_SUMMARY_EXC as e:
+             last_err = e
++            if used_pool:
++                mark_summary_target_failed(upstream.name, model)
+             if used_pool and idx + 1 < len(targets):
+                 logger.warning("summary_pool compress: target '%s::%s' failed (%s: %s), marking cooldown and trying next",
+                                upstream.name, model, type(e).__name__, str(e)[:200])
+-                mark_summary_target_failed(upstream.name, model)
+                 continue
+             # 池耗尽或单目标：压缩不是关键路径，失败回退原文比抛错更安全
+             logger.warning("compress_summary: all targets failed, returning original (%d chars)", len(text))
+@@ -990,7 +993,7 @@
+         if not out:
+             raise ValueError("compress_summary non-stream fallback also empty")
+ 
+-    if stop in ("length", "max_tokens"):
++    if stop not in ("end_turn", "stop") or not out.strip():
+         logger.warning("compress_summary truncated (stop=%s, len=%d), returning original", stop, len(out))
+         return None  # 截断软失败：用 None 哨兵让外层返回原文
+     logger.info("Compressed summary: %d → %d chars", input_len, len(out))

@@ -1,0 +1,109 @@
+package app.ccr.mobile
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.os.Looper
+import android.view.View
+import android.view.inspector.WindowInspector
+import androidx.compose.ui.node.RootForTest
+import androidx.compose.ui.semantics.*
+import androidx.core.view.descendants
+import android.view.ViewGroup
+import java.io.File
+import java.time.Duration
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "zh-rCN-w420dp-h933dp-xxhdpi")
+class ScreenTest {
+    private fun getNode(view: View, label: String): SemanticsNode {
+        val root = (view as ViewGroup).descendants.filterIsInstance<RootForTest>().first()
+        val nodes = root.semanticsOwner.getAllSemanticsNodes(mergingEnabled = true)
+        return nodes.firstOrNull { node ->
+            node.config.getOrNull(SemanticsProperties.Text)?.any { label in it.text } == true ||
+                node.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(label) == true ||
+                node.config.getOrNull(SemanticsActions.OnClick)?.label == label
+        } ?: error("Missing $label")
+    }
+
+    private fun press(view: View, label: String) {
+        val click = getNode(view, label).config[SemanticsActions.OnClick]
+        assertTrue(click.action?.invoke() == true)
+        settle(600)
+    }
+
+    private fun settle(ms: Long = 350) {
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
+    }
+
+    private fun capture(view: View, name: String) {
+        assertTrue(view.width > 0 && view.height > 0)
+        val bmp = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+        view.draw(Canvas(bmp))
+        val out = File("build/reports/screens/$name.png")
+        out.parentFile?.mkdirs()
+        out.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        bmp.recycle()
+    }
+
+    @Test fun demoScreensAndReply() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val activity = controller.get()
+        val s = activity.state
+        val view = activity.window.decorView
+        repeat(40) {
+            if (!s.ready) { Thread.sleep(25); settle(50) }
+        }
+        settle()
+        assertTrue(s.ready && s.demo)
+        assertEquals("m9", s.latest?.str("message_id"))
+        capture(view, "CHAT")
+        val before = getNode(view,"已经插好").boundsInRoot.top
+        press(view, "展开思考摘要")
+        capture(view,"THOUGHT")
+        val note = getNode(view,"她上次说过")
+        val after = getNode(view,"已经插好").boundsInRoot.top
+        assertTrue("before=$before after=$after note=${note.boundsInRoot}",after > before && after >= note.boundsInRoot.bottom)
+        press(view, "收起思考摘要")
+        capture(view, "CHAT")
+        assertEquals(before, getNode(view,"已经插好").boundsInRoot.top, 1f)
+        for ((label, sheet) in listOf("此刻的心情" to Sheet.MOOD, "32,768" to Sheet.USAGE)) {
+            press(view, label)
+            assertEquals(sheet, s.sheet)
+            val dialog = WindowInspector.getGlobalWindowViews().last { it !== view && it.width > 0 }
+            getNode(dialog, if (sheet == Sheet.MOOD) "驱动力" else "首字延迟")
+            capture(dialog, "SHEET_" + sheet.name)
+            s.back()
+            settle()
+        }
+        press(view, "添加")
+        assertTrue(s.plus)
+        capture(view, "ADD")
+        s.back()
+        for (page in Screen.entries.drop(1)) {
+            if (page == Screen.DIARY) s.article = "diary/1"
+            s.go(page)
+            settle()
+            assertEquals(page, s.page)
+            capture(view, page.name)
+        }
+        s.go(Screen.CHAT)
+        s.composing = "我的花开啦"
+        settle()
+        capture(view, "INPUT")
+        press(view, "发送")
+        settle(800)
+        assertEquals(11, s.lines.size)
+        assertNull(s.latest)
+        assertTrue(s.lines.last().body.contains("窗边"))
+        controller.pause().stop().destroy()
+    }
+}

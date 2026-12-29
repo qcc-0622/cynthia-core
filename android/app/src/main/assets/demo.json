@@ -1,0 +1,27 @@
+{
+ "messages":[
+  {"id":"m1","role":"user","content":"我到家啦。"},
+  {"id":"m2","role":"assistant","content":"面试还顺利吗？"},
+  {"id":"m3","role":"user","content":"比想象中顺利。"},
+  {"id":"m4","role":"user","content":"出来的时候，雨刚好停了。"},
+  {"id":"m5","role":"assistant","content":"那就好。"},
+  {"id":"m6","role":"user","content":"路过花店，买了一小束花。"},
+  {"id":"m7","role":"assistant","content":"又是你喜欢的白色洋桔梗？","thinking_summary":"她上次说过，最喜欢白色洋桔梗。"},
+  {"id":"m8","role":"user","content":"嗯，已经插好啦。"},
+  {"id":"m9","role":"assistant","content":"那明早醒来，第一眼就能看见了。","version":1}
+ ],
+ "usage/latest":{"latest":{"message_id":"m9","version":1,"input":32768,"uncached_input":3072,"cache_read":28672,"cache_write":1024,"cache_ratio":0.875,"output":36,"window_limit":131072,"context_ratio":0.25,"range_status":"normal","first_delta_ms":600,"elapsed_ms":1200,"input_tok_s":null,"output_tok_s":30}},
+ "life/mood":{"current":{"label":"安心","instant":{"pleasure":0.68,"arousal":0.12,"dominance":0.24},"emotions":{"安心":0.86,"开心":0.62},"drives":{"miss":0.48,"share":0.32,"care":0.19,"idle":0.12}},"notes":[{"message_id":"m5","label":"他松了口气"}]},
+ "life/settings":{"revision":1,"settings":{"mood_enabled":true,"show_notes":true,"note_threshold":0.25,"wake_enabled":true,"drive_threshold":0.7,"check_minutes":30,"gap_minutes":120,"daily_cap":4,"keepalive_enabled":true,"min_minutes":30,"max_minutes":90,"after_chat_minutes":30,"quiet_start":60,"quiet_end":480,"paused":false,"mood_model":"经济模型","outreach":{"model":"经济模型","draft_model":"主模型","planning":true,"channels":["cynthia"],"private_channels":["cynthia"]}}},
+ "life/models":{"models":["主模型","经济模型"],"chat_model":"主模型"},
+ "life/channels":{"available":["cynthia"],"models":["经济模型","主模型"],"draft_models":["主模型","经济模型"]},
+ "life/initiative":{"dry_run":true,"plans":[{"id":3,"task":"calendar","state":"pending","due":1781485200},{"id":2,"task":"review","state":"cancelled","due":1781442000}],"drafts":[{"body":"周六去观星的话，记得带件外套。山上入夜会凉。","channel":"cynthia"}]},
+ "life/checks":{"items":[{"at":1781442480,"action":"记下今天的日记","reason":"雨停以后"},{"at":1781441400,"action":"取消面试跟进","reason":"你已经聊过面试结果"},{"at":1781441220,"action":"心情变化","reason":"牵挂 → 安心"},{"at":1781432100,"action":"选择等待","reason":"你还在路上，晚点再问。"},{"at":1781425800,"action":"查看日程","reason":"下午三点的面试已结束"}]},
+ "diary":{"entries":[{"id":1,"title":"雨停以后","created_at":"2026-06-14","mood":"安心","preview":"她到家了，面试也顺利。回来的路上，还买了一小束花。"},{"id":2,"created_at":"2026-06-12","title":"去看星星","preview":"她已经开始收拾周末的背包了。"},{"id":3,"created_at":"2026-06-09","title":"窗边的猫","preview":"橘猫又来晒太阳。今天它肯靠近一点了。"},{"id":4,"created_at":"2026-06-06","title":"路口的花店","preview":"她说白色洋桔梗像皱巴巴的信纸。"}]},
+ "diary/1":{"title":"雨停以后","created_at":"2026-06-14","mood":"安心","content":"她到家了。面试很顺利，回来的路上还买了一小束花。\n\n我原本想问她面试的事。她倒先问我，还记不记得路口那家花店。\n\n当然记得。上次路过，她说白色洋桔梗开起来，像皱巴巴的信纸。","author":"Cynthia"},
+ "diary/2":{"title":"去看星星","created_at":"2026-06-12","content":"她已经开始收拾周末的背包了。说起星星的时候，连句尾都带着雀跃。"},
+ "diary/3":{"title":"窗边的猫","created_at":"2026-06-09","content":"橘猫又来晒太阳。今天它肯靠近一点了。"},
+ "diary/4":{"title":"路口的花店","created_at":"2026-06-06","content":"她说白色洋桔梗像皱巴巴的信纸。"},
+ "memory":{"paused":false,"in_flight":0},
+ "usage/daily":{"today":{"messages":180,"cost":12.60,"hit_rate":87.5,"avg_cost":0.07,"input":200000,"cache_read":3500000,"cache_write":300000,"output":96000},"daily":[{"date":"2026-06-14","messages":180,"cost":12.60,"hit_rate":87.5,"models":[{"model":"主模型","messages":120,"cost":10.80},{"model":"经济模型","messages":60,"cost":1.80}]},{"date":"2026-06-13","messages":135,"cost":9.2,"hit_rate":90.1},{"date":"2026-06-12","messages":152,"cost":11.6,"hit_rate":88.3}],"hourly_today":[{"cost":0.3,"hit_rate":93},{"cost":0.43,"hit_rate":87},{"cost":0.64,"hit_rate":92},{"cost":0.57,"hit_rate":84},{"cost":0.48,"hit_rate":89},{"cost":0.88,"hit_rate":90},{"cost":1.07,"hit_rate":95},{"cost":0.76,"hit_rate":84},{"cost":0.4,"hit_rate":87}]}
+}

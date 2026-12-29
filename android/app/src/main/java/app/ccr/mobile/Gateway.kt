@@ -1,0 +1,150 @@
+package app.ccr.mobile
+
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.serialization.json.*
+import okhttp3.*
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
+
+typealias Obj = JsonObject
+val empty = Obj(emptyMap())
+fun String.parse() = Json.parseToJsonElement(this).jsonObject
+fun Obj.str(k: String, fallback: String = "") = (this[k] as? JsonPrimitive)?.contentOrNull ?: fallback
+fun Obj.num(k: String) = str(k).toDoubleOrNull()
+fun Obj.long(k: String) = str(k).toLongOrNull() ?: 0L
+fun Obj.yes(k: String) = str(k) == "true"
+fun Obj.obj(k: String) = this[k] as? Obj ?: empty
+fun Obj.rows(k: String) = (this[k] as? JsonArray)?.filterIsInstance<Obj>().orEmpty()
+fun Obj.strings(k: String) = (this[k] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
+fun Obj.with(k: String, v: JsonElement) = Obj(this + (k to v))
+fun Obj.text(k: String, v: String) = with(k, JsonPrimitive(v))
+
+fun baseUrl(input: String): HttpUrl {
+    val text = input.trim()
+    require(text.startsWith("https://") && text.none { it.isWhitespace() || it == '\\' })
+    val url = text.toHttpUrl()
+    require(url.isHttps && url.username.isEmpty() && url.password.isEmpty() &&
+        url.query == null && url.fragment == null && '@' !in text)
+    return url.newBuilder().encodedPath(url.encodedPath.trimEnd('/') + "/v1/").build()
+}
+
+class Status(val code: Int) : IOException()
+fun Throwable.readable() = when (this) {
+    is Status -> when (code) {
+        401 -> "凭证无效，请检查网关连接"
+        403 -> "当前设备没有读取权限"
+        404 -> "网关未开启这项服务，请检查地址和权限"
+        409 -> "设置已在别处更改，请刷新后重试"
+        422 -> "请检查输入内容或设置组合"
+        else -> "网关返回 $code，请稍后重试"
+    }
+    is IOException -> "连接中断，请检查网络和网关地址"
+    else -> "数据格式或设备配置异常，请检查连接"
+}
+
+data class Line(
+    val id: String, val turn: String, val seq: Long, val mine: Boolean, val body: String,
+    val version: Long, val summary: String = "", val time: String = ""
+)
+fun Obj.line() = Line(
+    str("id"), str("turn_id"), long("seq"), str("role") == "user", str("content"),
+    long("version"), str("thinking_summary"), str("created_at")
+)
+fun List<Line>.receipt(usage: Obj): Obj? {
+    val answer = lastOrNull { !it.mine } ?: return null
+    return usage.takeIf { it.str("message_id") == answer.id && it.long("version") == answer.version }
+}
+
+data class Event(val kind: String, val data: Obj)
+data class Partial(val attempt: String, val part: Long, val text: String)
+fun Partial?.appendChunk(data: Obj): Partial? {
+    val attempt = data.str("attempt_id")
+    val part = data.long("part")
+    if (attempt.isBlank() || part < 1) return this
+    if (this == null || this.attempt != attempt) {
+        return if (part == 1L) Partial(attempt, 1, data.str("text")) else this
+    }
+    return if (part == this.part + 1) Partial(attempt, part, text + data.str("text")) else this
+}
+
+class Gateway(val address: String, private val token: String, transport: OkHttpClient = OkHttpClient()) {
+    private val base = baseUrl(address)
+    private val client = transport.newBuilder()
+        .followRedirects(false).followSslRedirects(false)
+        .connectTimeout(10, TimeUnit.SECONDS).readTimeout(25, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(false).build()
+
+    init { require(token.isNotEmpty() && token.all { it.code in 33..126 }) }
+
+    private fun request(path: String, method: String = "GET", body: Obj? = null): Request {
+        val target = requireNotNull(base.resolve(path))
+        require(target.scheme == base.scheme && target.host == base.host && target.port == base.port &&
+            target.encodedPath.startsWith(base.encodedPath) && target.username.isEmpty() && target.password.isEmpty())
+        val payload = body?.toString()?.toRequestBody("application/json".toMediaType())
+        return Request.Builder().url(target).header("Authorization", "Bearer $token")
+            .header("Cache-Control", "no-store").method(method, payload).build()
+    }
+
+    suspend fun call(path: String, method: String = "GET", body: Obj? = null): Obj =
+        suspendCancellableCoroutine { result ->
+            val task = client.newCall(request(path, method, body))
+            task.timeout().timeout(35, TimeUnit.SECONDS)
+            result.invokeOnCancellation { task.cancel() }
+            task.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) = result.resumeWith(Result.failure(e))
+                override fun onResponse(call: Call, response: Response) {
+                    result.resumeWith(runCatching {
+                        response.use {
+                            if (!it.isSuccessful) throw Status(it.code)
+                            it.body.string().parse()
+                        }
+                    })
+                }
+            })
+        }
+
+    suspend fun messages(before: Long? = null): Obj {
+        val page = call("messages?limit=40" + (before?.let { "&before_seq=$it" } ?: ""))
+        require(page["messages"] is JsonArray && page.str("cursor").toLongOrNull() != null)
+        return page
+    }
+
+    suspend fun post(id: String, text: String) = call("messages", "POST", buildJsonObject {
+        put("client_message_id", id)
+        put("content", text)
+    })
+
+    // Durable changes are reconciled against a new snapshot. Deltas never advance the cursor.
+    fun events(cursor: Long): Flow<Event> = callbackFlow {
+        val stream = client.newCall(request("events?after=$cursor"))
+        stream.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) { close(e) }
+            override fun onResponse(call: Call, response: Response) {
+                try {
+                    response.use {
+                        if (!it.isSuccessful) throw Status(it.code)
+                        val input = it.body.source()
+                        var kind = ""
+                        while (!call.isCanceled()) {
+                            val line = input.readUtf8Line() ?: break
+                            when {
+                                line.startsWith("event:") -> kind = line.substringAfter(':').trim()
+                                line.startsWith("data:") -> {
+                                    val item = Event(kind, line.substringAfter(':').parse())
+                                    if (trySend(item).isFailure) break
+                                }
+                            }
+                        }
+                    }
+                    close(IOException())
+                } catch (e: Exception) { close(e) }
+            }
+        })
+        awaitClose { stream.cancel() }
+    }.buffer(256)
+}

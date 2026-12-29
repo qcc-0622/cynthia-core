@@ -1,0 +1,199 @@
+--- a/app/server.py
++++ b/app/server.py
+@@ -1871,8 +1871,17 @@
+         return JSONResponse({"error": str(e)}, status_code=500)
+ 
+ 
++@mcp.custom_route("/api/ingest-session/full", methods=["POST"])
++async def api_ingest_full_session(request):
++    return await _ingest_session(request, full=True)
++
++
+ @mcp.custom_route("/api/ingest-session", methods=["POST"])
+ async def api_ingest_session(request):
++    return await _ingest_session(request, full=False)
++
++
++async def _ingest_session(request, *, full: bool):
+     """
+     Ingest a full conversation session as 1-2 condensed memory items (M3-1).
+     Body: {"session_text": "...", "fingerprint": "..."}
+@@ -1890,8 +1899,30 @@
+     except Exception:
+         return JSONResponse({"error": "invalid JSON"}, status_code=400)
+ 
+-    session_text = str(body.get("session_text", "")).strip()
+-    fingerprint = str(body.get("fingerprint", "")).strip()
++    receipt = {}
++    if full:
++        import re
++        if (not isinstance(body, dict) or not isinstance(body.get("session_text"), str)
++                or not isinstance(body.get("fingerprint"), str)
++                or not re.fullmatch("[a-f0-9]{32}", body["fingerprint"])):
++            return JSONResponse({"error": "invalid export"}, status_code=400)
++        session_text = body["session_text"]
++        fingerprint = body["fingerprint"]
++        try:
++            size = len(session_text.encode("utf-8"))
++        except UnicodeError:
++            return JSONResponse({"error": "invalid text"}, status_code=400)
++        limit = config.get("dehydration", {}).get("full_session_max_bytes", 0)
++        if type(limit) is not int or limit <= 0:
++            return JSONResponse({"error": "full sessions disabled"}, status_code=403)
++        if size > limit:
++            return JSONResponse({"error": "session exceeds budget"}, status_code=413)
++        if len(session_text) <= 4000 or not session_text.strip():
++            return JSONResponse({"error": "expected long session"}, status_code=400)
++        receipt = {"fingerprint": fingerprint, "input_bytes": size}
++    else:
++        session_text = str(body.get("session_text", "")).strip()
++        fingerprint = str(body.get("fingerprint", "")).strip()
+     if not session_text or len(session_text) < 20:
+         return JSONResponse({"items": 0, "created": 0, "merged": 0, "skipped": "too short"})
+ 
+@@ -1907,12 +1938,14 @@
+ 
+     # --- Summarize session ---
+     try:
+-        items = await dehydrator.summarize_session(session_text)
++        items = await dehydrator.summarize_session(session_text, full=full)
+     except Exception as e:
++        if full:
++            return JSONResponse({"error": "summary unavailable"}, status_code=502)
+         return JSONResponse({"error": f"summary failed: {e}"}, status_code=500)
+ 
+     if not items:
+-        return JSONResponse({"items": 0, "created": 0, "merged": 0, "skipped": "no memorable content"})
++        return JSONResponse({**receipt, "items": 0, "created": 0, "merged": 0, "skipped": "no memorable content"})
+ 
+     # --- Store each item via hold() internal path ---
+     created = 0
+@@ -1950,7 +1983,7 @@
+             logger.warning(f"Ingest-session item failed: {e}")
+ 
+     # --- Mark as fed ---
+-    if fingerprint:
++    if fingerprint and (not full or created + merged == len(items)):
+         try:
+             from gateway import db as _db
+             await _db.mark_chunk_fed(fingerprint[:16], fingerprint)
+@@ -1958,7 +1991,7 @@
+             pass
+ 
+     await _ws_broadcast("session_ingested", {"items": len(items), "created": created, "merged": merged})
+-    return JSONResponse({"items": len(items), "created": created, "merged": merged})
++    return JSONResponse({**receipt, "items": len(items), "created": created, "merged": merged})
+ 
+ 
+ @mcp.custom_route("/api/buckets", methods=["POST"])
+--- a/app/dehydrator.py
++++ b/app/dehydrator.py
+@@ -630,7 +630,7 @@
+     # Session summary: condense a full conversation into 1-2 memorable items
+     # 会话摘要：把完整对话浓缩为 1-2 条值得保存的记忆 (M3-1)
+     # ---------------------------------------------------------
+-    async def summarize_session(self, session_text: str) -> list[dict]:
++    async def summarize_session(self, session_text: str, *, full: bool = False) -> list[dict]:
+         """
+         Condense a conversation session into memorable items.
+         Returns list of {"content", "memorable", "importance"} dicts.
+@@ -639,44 +639,51 @@
+         if not session_text or not session_text.strip():
+             return []
+         if not self.api_available:
++            if full:
++                raise RuntimeError("Summary API unavailable")
+             logger.warning("Session summary skipped: API unavailable")
+             return []
++        source = session_text if full else session_text[:4000]
++        client = self.client.with_options(max_retries=0) if full else self.client
++        messages = [
++            {"role": "system", "content": SESSION_SUMMARY_PROMPT},
++            {"role": "user", "content": source},
++        ]
+         try:
+-            response = await self.client.chat.completions.create(
+-                model=self.model,
+-                extra_body=self._extra_body(),
+-                messages=[
+-                    {"role": "system", "content": SESSION_SUMMARY_PROMPT},
+-                    {"role": "user", "content": session_text[:4000]},
+-                ],
+-                max_tokens=512,
+-                temperature=0.1,
+-            )
+-            if not response.choices:
+-                return []
+-            raw = (response.choices[0].message.content or "").strip()
+-            if not raw:
+-                return []
+-            items = robust_json_loads(raw)
+-            if items is None:
+-                # 重试一次并带纠错指令（2026-10-18：脏 JSON 曾让 ~27% 会话被整段丢弃，
+-                # 重试只多花一次 flash 调用，比丢掉一段记忆便宜）
+-                retry = await self.client.chat.completions.create(
++            for attempt in range(2):
++                response = await client.chat.completions.create(
+                     model=self.model,
+                     extra_body=self._extra_body(),
+-                    messages=[
+-                        {"role": "system", "content": SESSION_SUMMARY_PROMPT},
+-                        {"role": "user", "content": session_text[:4000]},
+-                        {"role": "user", "content": RETRY_HINT_PROMPT},
+-                    ],
++                    messages=messages,
+                     max_tokens=512,
+                     temperature=0.1,
+                 )
+-                raw2 = (retry.choices[0].message.content or "").strip() if retry.choices else ""
+-                items = robust_json_loads(raw2) if raw2 else None
++                if full and (not response.choices or response.choices[0].finish_reason != "stop"):
++                    raise ValueError("Incomplete summary")
++                raw = (response.choices[0].message.content or "").strip() if response.choices else ""
++                if not raw:
++                    if full:
++                        raise ValueError("Empty summary")
++                    return []
++                if full:
++                    # Do not salvage the first object from a truncated array.
++                    try:
++                        items = json.loads(raw)
++                    except ValueError:
++                        items = None
++                else:
++                    items = robust_json_loads(raw)
++                if items is not None:
++                    break
++                if attempt == 0:
++                    messages.append({"role": "user", "content": RETRY_HINT_PROMPT})
+             if items is None:
++                if full:
++                    raise ValueError("Invalid summary")
+                 logger.warning("Session summary failed / 会话摘要失败: 两次输出均无法解析为 JSON")
+                 return []
++            if full and (not isinstance(items, list) or len(items) > 3):
++                raise ValueError("Invalid summary array")
+             if isinstance(items, dict):
+                 items = [items]  # 模型只给一个对象时包一层
+             if not isinstance(items, list):
+@@ -684,6 +691,11 @@
+             # Validate each item
+             result = []
+             for item in items:
++                if full and (not isinstance(item, dict)
++                             or not isinstance(item.get("content"), str)
++                             or not item["content"].strip()
++                             or type(item.get("memorable", True)) is not bool):
++                    raise ValueError("Malformed memory item")
+                 if not isinstance(item, dict):
+                     continue
+                 content = str(item.get("content", "")).strip()
+@@ -698,6 +710,8 @@
+                 result.append({"content": content, "name": name, "importance": importance})
+             return result[:3]  # cap at 3 items per session
+         except Exception as e:
++            if full:
++                raise
+             logger.warning(f"Session summary failed / 会话摘要失败: {e}")
+             return []
+ 

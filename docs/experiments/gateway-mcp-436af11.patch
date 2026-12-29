@@ -1,0 +1,155 @@
+--- a/gateway/services/mcp_client.py
++++ b/gateway/services/mcp_client.py
+@@ -260,7 +260,7 @@
+     return frames
+ 
+ 
+-def _extract_message(text: str, content_type: str, expect_id) -> dict | None:
++def _extract_message(text: str, content_type: str, expect_id, *, strict=False) -> dict | None:
+     """从 JSON 或 SSE 响应里挑出目标 JSON-RPC 消息。找不到返回 None。"""
+     candidates: list = []
+     if "text/event-stream" in (content_type or ""):
+@@ -276,6 +276,15 @@
+             continue
+         if isinstance(msg, dict):
+             candidates.append(msg)
++    if strict:
++        replies = [msg for msg in candidates if "result" in msg or "error" in msg]
++        if len(replies) != 1:
++            return None
++        msg = replies[0]
++        if (msg.get("jsonrpc") != "2.0" or type(msg.get("id")) is not int
++                or msg["id"] != expect_id or "error" in msg or not isinstance(msg.get("result"), dict)):
++            return None
++        return msg
+     # 优先取 id 匹配且带 result/error 的那条（SSE 可能混有通知帧）
+     for msg in candidates:
+         if msg.get("id") == expect_id and ("result" in msg or "error" in msg):
+@@ -357,7 +366,7 @@
+ 
+ 
+ async def _rpc_call(server_row, method: str, params: dict | None = None,
+-                    *, allow_reinit: bool = True) -> dict:
++                    *, allow_reinit: bool = True, before_send=None) -> dict:
+     """带会话复用/失效重连一次/熔断/双解析的 JSON-RPC 调用。返回 result。"""
+     st = _get_state(server_row["name"])
+     _check_breaker(st, server_row["name"])
+@@ -366,6 +375,8 @@
+     # sending a request with an empty session.
+     if method != "initialize" and not st.initialized:
+         await _do_initialize(server_row)
++    if before_send is not None:
++        await before_send()
+     rid = _next_id(st)
+     payload: dict = {"jsonrpc": "2.0", "id": rid, "method": method}
+     if params is not None:
+@@ -385,6 +396,10 @@
+         # session 失效 → 重新初始化一次并重试（计划：只自动重连一次）
+         if resp.status_code == 404 or (
+                 400 <= resp.status_code < 500 and "session" in body_text.lower()):
++            if before_send is not None:
++                # Start a fresh session for the next independent request only.
++                st.session_id = ""
++                st.initialized = False
+             if attempt == 0 and allow_reinit and method != "initialize":
+                 logger.warning("MCP [%s] session 失效（HTTP %d），重新初始化后重试",
+                                server_row["name"], resp.status_code)
+@@ -400,7 +415,10 @@
+             _record_failure(st, server_row["name"], f"{method} HTTP {resp.status_code}")
+             raise McpProtocolError(redact_text(
+                 f"MCP [{server_row['name']}] {method} 失败：HTTP {resp.status_code}"))
+-        msg = _extract_message(body_text, resp.headers.get("content-type", ""), rid)
++        if before_send is not None and resp.status_code != 200:
++            raise McpProtocolError("Unexpected chat RPC response")
++        msg = _extract_message(body_text, resp.headers.get("content-type", ""), rid,
++                               strict=before_send is not None)
+         if msg is None:
+             _record_failure(st, server_row["name"], f"{method} 响应解析失败")
+             raise McpProtocolError(
+@@ -416,14 +434,21 @@
+ 
+ # ── 工具调用（registry handler 的落点）──────────────────────────────
+ 
+-async def call_tool(server_row, original_name: str, arguments: dict) -> dict:
++async def call_tool(server_row, original_name: str, arguments: dict, *, before_send=None) -> dict:
+     """tools/call 并把 content 归一成 {"content_text", "is_error"}。
+     isError=True 抛 ToolExecutionError（registry 会脱敏+审计）。"""
+     result = await _rpc_call(server_row, "tools/call", params={
+         "name": original_name,
+         "arguments": arguments or {},
+-    })
++    }, allow_reinit=before_send is None, before_send=before_send)
+     content = result.get("content") or []
++    if before_send is not None and (
++        not isinstance(content, list) or not content or result.get("isError", False) is not False
++        or any(not isinstance(b, dict) or b.get("type") != "text"
++               or not isinstance(b.get("text"), str) for b in content)
++        or sum(len(b["text"]) + 1 for b in content) > 4097
++    ):
++        raise ToolExecutionError("Invalid chat tool result")
+     parts = []
+     for block in content:
+         if isinstance(block, dict) and block.get("type") == "text":
+@@ -435,7 +460,7 @@
+     return {"content_text": text, "is_error": False}
+ 
+ 
+-def _mcp_handler(server_name: str, original_name: str):
++def _mcp_handler(server_name: str, original_name: str, chat_guard=None):
+     """注册进 tool_registry 的 handler 闭包。每次调用现读 server 配置
+     （后台改 URL/开关即时生效），受 mcp_enabled 总闸保护。"""
+     async def handler(args: dict, ctx: dict) -> dict:
+@@ -445,6 +470,15 @@
+         server_row = await get_server_by_name(server_name)
+         if server_row is None or not server_row["enabled"]:
+             raise ToolExecutionError(f"MCP server [{server_name}] 不存在或未启用")
++        if ctx["source"] == "chat":
++            if chat_guard is None:
++                raise ToolExecutionError("Chat disabled")
++
++            async def check():
++                await chat_guard(server_row, original_name, args, ctx["trace_id"])
++
++            await check()
++            return await call_tool(server_row, original_name, args, before_send=check)
+         return await call_tool(server_row, original_name, args)
+     return handler
+ 
+@@ -460,7 +494,7 @@
+     return await cursor.fetchall()
+ 
+ 
+-async def register_server_tools(server_row) -> int:
++async def register_server_tools(server_row, *, chat_guards=None) -> int:
+     """异步版：白名单内 + 已缓存的工具 → tool_registry。"""
+     from gateway.services import tool_registry
+ 
+@@ -477,14 +511,15 @@
+             schema = json.loads(row["schema_json"] or "{}")
+         except Exception:
+             schema = {}
++        guard = (chat_guards or {}).get(row["namespaced_name"]) if row["risk"] == "readonly" else None
+         tool_registry.register(Tool(
+             name=row["namespaced_name"],
+             description=row["description"] or row["original_name"],
+             parameters=schema if isinstance(schema, dict) else {},
+             source=source,
+             risk=row["risk"] if row["risk"] in ("readonly", "write") else "write",
+-            handler=_mcp_handler(server_row["name"], row["original_name"]),
+-            allowed_sources=("job", "admin"),
++            handler=_mcp_handler(server_row["name"], row["original_name"], guard),
++            allowed_sources=("job", "admin", "chat") if guard else ("job", "admin"),
+         ))
+         count += 1
+     logger.info("MCP [%s] 注册 %d/%d 个白名单工具",
+--- a/gateway/services/tool_registry.py
++++ b/gateway/services/tool_registry.py
+@@ -325,6 +325,8 @@
+ async def _audit_write(tool_name: str, source: str, started_at: str,
+                        status: str, args_text: str, error_text: str,
+                        trace_id: str) -> None:
++    if source == "chat" and tool_name.startswith("mcp."):
++        args_text, error_text = "{}", "Chat MCP error" if error_text else ""
+     db = get_db()
+     await db.execute(
+         """INSERT INTO tool_audit

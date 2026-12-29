@@ -1,0 +1,157 @@
+--- a/app/server.py
++++ b/app/server.py
+@@ -1054,6 +1054,26 @@
+     except Exception as e:
+         logger.warning(f"Vector search failed, using keyword only / 向量搜索失败: {e}")
+ 
++    # --- Entity recall: include extra candidates before reranking and rendering (M5-3) ---
++    # --- 实体召回：在重排和生成结果前加入仅通过实体匹配的候选 ---
++    # Same as the vector channel: entity index covers archived buckets too.
++    # 同向量通道：实体索引也覆盖归档桶，需排除。
++    try:
++        entity_bucket_ids = entity_index.search_entities(query, threshold=85, limit=20)
++        if entity_bucket_ids:
++            existing_ids = {m["id"] for m in matches}
++            for ebid in entity_bucket_ids:
++                if ebid in existing_ids:
++                    continue
++                bucket = await bucket_mgr.get(ebid)
++                if bucket and bucket["metadata"].get("type") != "archived" and not (bucket["metadata"].get("pinned") or bucket["metadata"].get("protected")):
++                    bucket["score"] = 15.0
++                    bucket["entity_match"] = True
++                    matches.append(bucket)
++                    existing_ids.add(ebid)
++    except Exception as e:
++        logger.warning(f"Entity recall failed / 实体召回失败: {e}")
++
+     # --- Reranker: optional LLM-based re-ranking (M5-4, P3-2) ---
+     # --- 重排器：可选 LLM 重排（M5-4, P3-2）---
+     rerank_cfg = config.get("rerank", {})
+@@ -1138,26 +1158,6 @@
+         except Exception as e:
+             logger.warning(f"Random surfacing failed / 随机浮现失败: {e}")
+ 
+-    # --- Entity recall: boost buckets whose [[entity]] fuzzy-matches query (M5-3) ---
+-    # --- 实体召回：[[实体]] 模糊匹配查询词的桶获得 score+15 ---
+-    # Same as the vector channel: entity index covers archived buckets too.
+-    # 同向量通道：实体索引也覆盖归档桶，需排除。
+-    try:
+-        entity_bucket_ids = entity_index.search_entities(query, threshold=85, limit=20)
+-        if entity_bucket_ids:
+-            existing_ids = {m["id"] for m in matches}
+-            for ebid in entity_bucket_ids:
+-                if ebid in existing_ids:
+-                    continue
+-                bucket = await bucket_mgr.get(ebid)
+-                if bucket and bucket["metadata"].get("type") != "archived" and not (bucket["metadata"].get("pinned") or bucket["metadata"].get("protected")):
+-                    bucket["score"] = 15.0
+-                    bucket["entity_match"] = True
+-                    matches.append(bucket)
+-                    existing_ids.add(ebid)
+-    except Exception as e:
+-        logger.warning(f"Entity recall failed / 实体召回失败: {e}")
+-
+     if not results and not matches:
+         await _fire_webhook("breath", {"mode": "empty", "matches": 0})
+         await _ws_broadcast("breath", {"mode": "empty", "matches": 0})
+--- a/tests/test_entities.py
++++ b/tests/test_entities.py
+@@ -5,7 +5,6 @@
+ import os
+ import sys
+ import pytest
+-import asyncio
+ 
+ APP_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app")
+ sys.path.insert(0, APP_DIR)
+@@ -36,67 +35,38 @@
+ def test_extract_wikilinks(eidx):
+     """Extract [[entity]] style wikilinks from content."""
+     content = "今天和[[小明]]一起去了[[南京路]]吃饭"
+-    entities = eidx._extract_wikilinks(content)
+-    assert "小明" in entities
+-    assert "南京路" in entities
+-    assert len(entities) == 2
++    eidx.index_bucket("bucket-001", content)
++    assert eidx.search_entities("小明") == ["bucket-001"]
++    assert eidx.search_entities("南京路") == ["bucket-001"]
++    assert eidx.get_stats() == {"unique_entities": 2, "total_mappings": 2}
+ 
+ 
+ def test_extract_no_wikilinks(eidx):
+-    content = "今天天气很好，没有双链"
+-    entities = eidx._extract_wikilinks(content)
+-    assert len(entities) == 0
++    eidx.index_bucket("bucket-001", "今天天气很好，没有双链")
++    assert eidx.get_stats()["total_mappings"] == 0
+ 
+ 
+ def test_extract_duplicate_wikilinks(eidx):
+-    """Same entity mentioned multiple times should be deduplicated."""
+-    content = "[[小明]]说[[小明]]很喜欢[[小明]]"
+-    entities = eidx._extract_wikilinks(content)
+-    assert entities.count("小明") == 1
+-    assert len(entities) == 1
++    eidx.index_bucket("bucket-001", "[[小明]]说[[小明]]很喜欢[[小明]]")
++    assert eidx.search_entities("小明") == ["bucket-001"]
++    assert eidx.get_stats()["total_mappings"] == 1
+ 
+ 
+-@pytest.mark.asyncio
+-async def test_index_and_search(buckets_tmp):
+-    """Index a bucket and search for an entity it contains."""
+-    cfg = _make_config(str(buckets_tmp))
+-    idx = EntityIndex(cfg)
+-
+-    # Index a bucket with entities
+-    await idx.index_bucket("bucket-001", "和[[小明]]在[[上海]]见面了", domain=["社交"])
+-
+-    # Search for 小明
+-    results = await idx.search_entities("小明")
+-    assert len(results) >= 1
+-    assert results[0]["bucket_id"] == "bucket-001"
++def test_index_and_search(eidx):
++    eidx.index_bucket("bucket-001", "和[[小明]]在[[上海]]见面了")
++    assert eidx.search_entities("小明") == ["bucket-001"]
+ 
+ 
+-@pytest.mark.asyncio
+-async def test_remove_bucket(buckets_tmp):
+-    """Removing a bucket should remove its entity entries."""
+-    cfg = _make_config(str(buckets_tmp))
+-    idx = EntityIndex(cfg)
+-
+-    await idx.index_bucket("bucket-002", "[[小红]]喜欢吃火锅", domain=["饮食"])
+-    await idx.remove_bucket("bucket-002")
+-
+-    results = await idx.search_entities("小红")
+-    assert len(results) == 0
+-
+-
+-@pytest.mark.asyncio
+-async def test_fuzzy_search(buckets_tmp):
+-    """Entity search should do fuzzy matching (threshold 85)."""
+-    cfg = _make_config(str(buckets_tmp))
+-    idx = EntityIndex(cfg)
++def test_remove_bucket(eidx):
++    eidx.index_bucket("bucket-002", "[[小红]]喜欢吃火锅")
++    assert eidx.search_entities("小红") == ["bucket-002"]
++    eidx.remove_bucket("bucket-002")
++    assert eidx.search_entities("小红") == []
+ 
+-    await idx.index_bucket("bucket-003", "[[张三丰]]是武当派祖师", domain=["兴趣"])
+ 
+-    # Exact match
+-    results = await idx.search_entities("张三丰")
+-    assert len(results) >= 1
+-
+-    # Slight typo — fuzzy should still find it (if threshold allows)
+-    results = await idx.search_entities("张三风")
+-    # Fuzzy at 85 threshold: 张三丰 vs 张三风 = very close, should match
+-    # Note: exact behavior depends on rapidfuzz score
++def test_fuzzy_search(eidx):
++    eidx.index_bucket("bucket-003", "[[张三丰]]是武当派祖师")
++    assert eidx.search_entities("张三丰") == ["bucket-003"]
++    # One substitution in three characters scores 66.67 with fuzz.ratio.
++    assert eidx.search_entities("张三风", threshold=85) == []
++    assert eidx.search_entities("张三风", threshold=65) == ["bucket-003"]

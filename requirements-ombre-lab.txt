@@ -1,0 +1,9 @@
+-r requirements-dev.txt
+mcp==1.29.0
+numpy==2.3.5
+PyYAML==6.0.3
+jieba==0.42.1
+setuptools==80.10.2
+openai==2.54.0
+python-frontmatter==1.3.0
+rapidfuzz==4.0.1

@@ -1,0 +1,18 @@
+--- a/app/decay_engine.py
++++ b/app/decay_engine.py
+@@ -199,6 +199,7 @@
+         checked = 0
+         archived = 0
+         auto_resolved = 0
++        strict_archived = 0
+         lowest_score = float("inf")
+ 
+         for bucket in buckets:
+@@ -265,7 +266,6 @@
+ 
+             # --- Strict archive: force-archive low-value idle buckets (M4-2/P2-5) ---
+             # --- 严格归档：强制归档低价值闲置桶 ---
+-            strict_archived = 0
+             if self.strict_enabled and not meta.get("resolved", False) and not meta.get("digested", False):
+                 imp = int(meta.get("importance", 5))
+                 act = int(float(meta.get("activation_count", 0)))

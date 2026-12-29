@@ -1,0 +1,402 @@
+"""Authenticated local HTTP interface for one private conversation."""
+
+import asyncio
+import fcntl
+import json
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from . import initiative
+from .integration import Services
+from .life import InvalidOutreach, SettingsChanged, SettingsUpdate, UnknownModel
+from .outreach import Adapters
+from .runtime import Model, Runtime, mock_model
+from .store import Conflict, CursorExpired, InvalidCursor, NotFound, StaleTurn, Store
+
+MAX_SEQ = 2**63 - 1
+bearer = HTTPBearer(auto_error=False)
+
+
+class Message(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    client_message_id: str = Field(min_length=1, max_length=128)
+    content: str = Field(min_length=1, max_length=16384)
+    reply_to: str | None = Field(default=None, min_length=1, max_length=128)
+
+    @field_validator("client_message_id", "content", "reply_to")
+    @classmethod
+    def validate_text(cls, value):
+        if value is not None:
+            if not value.strip():
+                raise ValueError("Empty text")
+            value.encode("utf-8")
+        return value
+
+
+class Regenerate(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    request_id: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")
+    version: int = Field(ge=1, le=MAX_SEQ)
+
+
+class SelectAnswer(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    version: int = Field(ge=1, le=MAX_SEQ)
+    target_version: int = Field(ge=1, le=MAX_SEQ)
+
+
+class MemorySetting(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    paused: bool
+
+
+class Decision(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    approval_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+    approve: bool
+
+
+class InvalidRange(Exception):
+    pass
+
+
+class Unauthorized(Exception):
+    pass
+
+
+def sse(event: str, data: dict, event_id: int | None = None) -> str:
+    prefix = "" if event_id is None else f"id: {event_id}\n"
+    payload = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+    return f"{prefix}event: {event}\ndata: {payload}\n\n"
+
+
+async def stream(runtime: Runtime, cursor: int, page: tuple[list, str | None],
+                 signal: asyncio.Event, follow: bool):
+    """Replay durable changes; deltas are disposable and never move the cursor."""
+    last_attempt = None
+    part = 0
+    while True:
+        batch, live_attempt = page
+        if batch:
+            for row in batch:
+                cursor = row["id"]
+                yield sse(row["event"], row["data"], cursor)
+        else:
+            if not follow:
+                return
+            if live_attempt and runtime.active and runtime.attempt == live_attempt:
+                turn_id = runtime.active[0]
+                attempt = runtime.attempt
+                if attempt != last_attempt:
+                    last_attempt, part = attempt, 0
+                preview = runtime.preview
+                for index in range(part, len(preview)):
+                    if runtime.attempt != attempt:
+                        break
+                    part = index + 1
+                    yield sse("text.delta", {
+                        "turn_id": turn_id, "attempt_id": attempt,
+                        "part": part, "text": preview[index],
+                    })
+            try:
+                await asyncio.wait_for(signal.wait(), timeout=10)
+            except TimeoutError:
+                yield ": heartbeat\n\n"
+        signal = runtime.changed
+        try:
+            page = await asyncio.to_thread(runtime.store.event_page, cursor)
+        except CursorExpired:
+            # Headers have been sent. Tell slow clients to refresh the snapshot.
+            yield sse("sync.reset", {"reason": "cursor_expired"})
+            return
+
+
+def create_app(db_path: Path, bindings: dict[str, str], *, model: Model | None = None,
+               services: Services | None = None, event_retention: int = 1000,
+               life_binding: str | None = None, owner_reads: APIRouter | None = None,
+               outreach: Adapters | None = None) -> FastAPI:
+    if model is not None and services is not None:
+        raise ValueError("Configure only one inference source")
+    tokens = dict(bindings)
+    if not tokens or any(not k.strip() or not v.strip() for k, v in tokens.items()):
+        raise ValueError("Configure a nonempty credential for each device")
+    if owner_reads is not None and life_binding is None:
+        raise ValueError("Private gateway reads require a bound owner")
+    if life_binding is not None and list(tokens.values()).count(life_binding) != 1:
+        raise ValueError("Life settings require exactly one bound device")
+    if services and services.approval_binding is not None:
+        if list(tokens.values()).count(services.approval_binding) != 1:
+            raise ValueError("Approval requires exactly one bound device")
+    db_path = Path(db_path).resolve()
+    store = Store(db_path, event_retention=event_retention)
+    store.life.capture = life_binding is not None
+    if outreach is not None:
+        outreach.validate(tokens, life_binding)
+        store.life.adapters = outreach
+    store.life.draft_models = services.draft_models if services and life_binding else ()
+    store.life.review_models = services.outreach_models if services and life_binding else ()
+    store.life.models = services.mood_models if services and life_binding else ()
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        db_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with (
+            Path(str(db_path) + ".lock").open("a") as lock,
+            ThreadPoolExecutor(max_workers=1) as writer,
+        ):
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise RuntimeError("Database already has a Core worker") from exc
+            runtime = app.state.runtime = Runtime(store, model or mock_model, writer, services)
+            await runtime.write(store.initialize, mode="integration" if services else "mock")
+            async with asyncio.TaskGroup() as tasks:
+                workers = [tasks.create_task(runtime.run(), name="cynthia-worker")]
+                if life_binding is not None:
+                    changed = app.state.life_changed = asyncio.Event()
+                    workers.append(tasks.create_task(store.life.run(runtime, changed), name="life-clock"))
+                    if services:
+                        workers.append(tasks.create_task(store.life.analyze(runtime), name="mood-analysis"))
+                if services:
+                    workers.append(tasks.create_task(runtime.reconcile(), name="reconcile"))
+                    if services.export_delay is not None:
+                        workers.append(tasks.create_task(runtime.export(), name="memory-export"))
+                try:
+                    yield
+                finally:
+                    for worker in workers:
+                        worker.cancel()
+
+    app = FastAPI(title="Cynthia Core · local mock", lifespan=lifespan,
+                  docs_url=None, redoc_url=None, openapi_url=None)
+
+    def binding(auth: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]):
+        identity = tokens.get(auth.credentials) if auth else None
+        if not identity:
+            raise Unauthorized
+        return identity
+
+    errors = {
+        Unauthorized: (401, "invalid_credentials"),
+        RequestValidationError: (422, "invalid_input"),
+        SettingsChanged: (409, "settings_changed"),
+        UnknownModel: (422, "unknown_mood_model"),
+        InvalidOutreach: (422, "invalid_contact_options"),
+        Conflict: (409, "message_conflict"),
+        StaleTurn: (409, "turn_changed_or_busy"),
+        NotFound: (404, "not_found"),
+        InvalidRange: (422, "invalid_input_range"),
+        InvalidCursor: (422, "invalid_cursor"),
+        CursorExpired: (410, "cursor_expired"),
+    }
+
+    async def on_error(request: Request, exc: Exception):
+        status, code = errors[type(exc)]
+        return JSONResponse(
+            {"code": code, "retryable": False, "trace_id": uuid.uuid4().hex},
+            status_code=status,
+            headers={"WWW-Authenticate": "Bearer"} if status == 401 else None,
+        )
+
+    for error in errors:
+        app.add_exception_handler(error, on_error)
+
+    @app.post("/v1/messages")
+    async def submit(message: Message, response: Response, device: str = Depends(binding)):
+        receipt, created = await app.state.runtime.submit(
+            device, message.client_message_id, message.content, message.reply_to
+        )
+        if created:
+            response.status_code = 202
+        return receipt
+
+    @app.get("/v1/messages")
+    def snapshot(before_seq: int | None = Query(None, ge=1, le=MAX_SEQ),
+                 limit: int = Query(40, ge=1, le=100), _=Depends(binding)):
+        return store.snapshot(before_seq, limit)
+
+    @app.get("/v1/usage/latest")
+    def latest_usage(response: Response, low: int | None = Query(None, ge=0, le=MAX_SEQ),
+                     high: int | None = Query(None, ge=0, le=MAX_SEQ), _=Depends(binding)):
+        if (low is None) != (high is None) or (low is not None and low > high):
+            raise InvalidRange
+        response.headers["Cache-Control"] = "no-store"
+        sample = store.latest_usage()
+        if sample and low is not None:
+            total = sample["input"]
+            sample["range_status"] = "low" if total < low else "high" if total > high else "normal"
+        return {"latest": sample}
+
+    @app.get("/v1/turns/{turn_id}")
+    def turn(turn_id: str, _=Depends(binding)):
+        return store.turn(turn_id)
+
+    @app.post("/v1/turns/{turn_id}/cancel")
+    async def cancel(turn_id: str, attempt_id: str | None = None, _=Depends(binding)):
+        runtime = app.state.runtime
+        result = await runtime.write(store.cancel, turn_id, attempt_id)
+        if result["state"] == "cancelled" or result["regeneration"] == "cancelled":
+            runtime.cancel_active(turn_id, result["attempt_id"])
+            runtime.export_ready.set()
+            runtime.notify()
+        return result
+
+    @app.post("/v1/turns/{turn_id}/regenerate")
+    async def regenerate(turn_id: str, body: Regenerate, response: Response, device=Depends(binding)):
+        runtime = app.state.runtime
+        result, created = await runtime.write(
+            store.regenerate, turn_id, device, body.request_id, body.version
+        )
+        if created:
+            runtime.work.set()
+            runtime.notify()
+            response.status_code = 202
+        return result
+
+    @app.get("/v1/turns/{turn_id}/answers")
+    def answers(turn_id: str, _=Depends(binding)):
+        return store.answers(turn_id)
+
+    @app.post("/v1/turns/{turn_id}/select")
+    async def select(turn_id: str, body: SelectAnswer, _=Depends(binding)):
+        runtime = app.state.runtime
+        result = await runtime.write(
+            store.select_answer, turn_id, body.version, body.target_version,
+            services.export_delay if services else None,
+        )
+        runtime.export_ready.set()
+        runtime.notify()
+        return result
+
+    @app.delete("/v1/turns/{turn_id}")
+    async def delete_turn(turn_id: str, version: int = Query(ge=1, le=MAX_SEQ), _=Depends(binding)):
+        runtime = app.state.runtime
+        result = await runtime.write(store.delete_turn, turn_id, version)
+        runtime.export_ready.set()
+        runtime.notify()
+        return result
+
+    if services and services.approval_binding:
+        def approver(device=Depends(binding)):
+            if device != services.approval_binding:
+                raise HTTPException(403)
+
+        @app.get("/v1/turns/{turn_id}/approval")
+        async def proposal(turn_id: str, response: Response, _=Depends(approver)):
+            response.headers["Cache-Control"] = "no-store"
+            return {"pending": app.state.runtime.proposal(turn_id)}
+
+        @app.post("/v1/turns/{turn_id}/approval")
+        async def decide(turn_id: str, decision: Decision, _=Depends(approver)):
+            if not app.state.runtime.decide(turn_id, decision.approval_id, decision.approve):
+                raise HTTPException(409)
+            return {"received": True}
+
+    if services:
+        @app.get("/v1/memory")
+        def memory_status(_=Depends(binding)):
+            return store.memory_status()
+
+        @app.get("/v1/memory/review")
+        def review(before_seq: int | None = Query(None, ge=1, le=MAX_SEQ),
+                   limit: int = Query(40, ge=1, le=100), _=Depends(binding)):
+            return store.review_exports(before_seq, limit)
+
+        @app.put("/v1/memory")
+        async def set_memory(setting: MemorySetting, _=Depends(binding)):
+            runtime = app.state.runtime
+            result = await runtime.write(store.memory_status, setting.paused)
+            runtime.export_ready.set()
+            return result
+
+        @app.get("/v1/turns/{turn_id}/activity")
+        def activity(turn_id: str, _=Depends(binding)):
+            return store.activity(turn_id)
+
+        @app.post("/v1/turns/{turn_id}/memory/skip")
+        async def skip_memory(turn_id: str, _=Depends(binding)):
+            # If already claimed, report the actual state with no promise of recall.
+            changed = await app.state.runtime.write(store.skip_export, turn_id)
+            activity = await asyncio.to_thread(store.activity, turn_id)
+            return {"withdrawn": changed, **activity}
+
+    if life_binding is not None:
+        def owner(response: Response, device=Depends(binding)):
+            if device != life_binding:
+                raise HTTPException(403)
+            response.headers["Cache-Control"] = "no-store"
+
+        if owner_reads is not None:
+            app.include_router(owner_reads, prefix="/v1", dependencies=[Depends(owner)])
+
+        @app.get("/v1/life/channels")
+        def contact_channels(_=Depends(owner)):
+            adapters = store.life.adapters
+            return {"dry_run": True, "bound": list(adapters.endpoints), "available": adapters.available(),
+                    "sources": list(adapters.readers), "models": list(store.life.review_models),
+                    "draft_models": list(store.life.draft_models)}
+
+        @app.get("/v1/life/initiative")
+        def previews(_=Depends(owner)):
+            return initiative.list_items(store.life)
+
+        @app.delete("/v1/life/plans/{plan_id}")
+        async def cancel_plan(plan_id: int, _=Depends(owner)):
+            if not 0 < plan_id <= MAX_SEQ:
+                raise HTTPException(422)
+            result = await app.state.runtime.write(initiative.cancel, store.life, plan_id)
+            app.state.life_changed.set()
+            return result
+
+        @app.get("/v1/life/models")
+        def mood_models(_=Depends(owner)):
+            return {"models": list(store.life.models), "chat_model": services.model_ref if services else None}
+
+        @app.get("/v1/life/mood/history")
+        def mood_history(limit: int = Query(40, ge=1, le=200), _=Depends(owner)):
+            return store.life.mood(limit)
+
+        @app.get("/v1/life/settings")
+        def life_settings(_=Depends(owner)):
+            return store.life.settings()
+
+        @app.put("/v1/life/settings")
+        async def configure_life(body: SettingsUpdate, _=Depends(owner)):
+            try:
+                return await app.state.runtime.write(store.life.settings, body)
+            finally:
+                app.state.life_changed.set()
+
+        @app.get("/v1/life/mood")
+        def mood(_=Depends(owner)):
+            return store.life.mood()
+
+        @app.get("/v1/life/checks")
+        def checks(before: int = Query(MAX_SEQ, ge=1, le=MAX_SEQ),
+                   limit: int = Query(40, ge=1, le=100), _=Depends(owner)):
+            return store.life.checks(limit, before)
+
+    @app.get("/v1/events")
+    async def events(after: int = Query(0, ge=0, le=MAX_SEQ),
+                     last_event_id: int | None = Header(None, ge=0, le=MAX_SEQ),
+                     follow: bool = True, _=Depends(binding)):
+        cursor = after if last_event_id is None else last_event_id
+        runtime = app.state.runtime
+        signal = runtime.changed
+        first = await asyncio.to_thread(store.event_page, cursor)
+        return StreamingResponse(
+            stream(runtime, cursor, first, signal, follow),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+        )
+
+    return app
