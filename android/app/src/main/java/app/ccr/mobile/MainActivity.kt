@@ -23,6 +23,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.SystemBarStyle
 import androidx.activity.viewModels
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.res.imageResource
@@ -36,7 +37,8 @@ class MainActivity : ComponentActivity() {
     val state: CompanionState by viewModels()
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        val bars = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.BLACK)
+        enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
         setContent { Cynthia(state) }
     }
 }
@@ -116,24 +118,26 @@ val LocalArt = staticCompositionLocalOf<ImageBitmap> { error("No art") }
 @Composable fun Header(s: CompanionState) {
     val chat = s.page == Screen.CHAT
     val root = chat || s.page in lifeTabs || s.page == Screen.SETTINGS
-    Box(Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 7.dp)) {
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp)) {
+        val narrow = maxWidth < 360.dp || androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.25f
         Box(Modifier.align(Alignment.CenterStart)) {
             if (chat) Pill { Glyph(Lucide.ChartLine, "缓存监控") { s.go(Screen.CACHE) } }
             else if (!root) Pill { Glyph(Lucide.ArrowLeft, "返回") { s.back() } }
         }
         Box(Modifier.align(Alignment.Center)) {
             Pill(if (chat) ({ s.go(Screen.MODELS) }) else null) {
-                Spacer(Modifier.width(20.dp))
-                Txt(s.page.label, 18, strong = !chat)
+                Spacer(Modifier.width(if (narrow) 11.dp else 20.dp))
+                Txt(s.page.label, if(narrow) 16 else 18, modifier=Modifier.widthIn(max=(this@BoxWithConstraints.maxWidth-146.dp).coerceAtLeast(0.dp)),
+                    strong = !chat, lines=1)
                 if (chat) Icon(Lucide.ChevronDown, null, Modifier.padding(start=6.dp).size(15.dp))
-                Spacer(Modifier.width(20.dp))
+                Spacer(Modifier.width(if (narrow) 11.dp else 20.dp))
             }
         }
         Box(Modifier.align(Alignment.CenterEnd)) {
             when {
                 chat -> Pill {
-                    Glyph(Lucide.Phone, "通话") { s.tell("当前网关仅支持文字对话") }
-                    Glyph(Lucide.EllipsisVertical, "对话设置") { s.go(Screen.SETTINGS) }
+                    if (!narrow) Glyph(Lucide.Phone, "通话") { s.tell("当前网关仅支持文字对话") }
+                    Glyph(Lucide.EllipsisVertical, "回复选项") { s.openReplies() }
                 }
                 s.page == Screen.SETTINGS -> Pill { Glyph(Lucide.Server, "网关连接") { s.go(Screen.CONNECT) } }
                 s.page == Screen.DIARY -> Pill { Glyph(Lucide.ALargeSmall, "阅读字体") { s.go(Screen.STYLE) } }
@@ -213,7 +217,11 @@ val LocalArt = staticCompositionLocalOf<ImageBitmap> { error("No art") }
                             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded=true)) {
                             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
                                 .padding(horizontal=22.dp).padding(bottom=15.dp)) {
-                                if (it == Sheet.MOOD) MoodSheet(s) else UsageSheet(s)
+                                when (it) {
+                                    Sheet.MOOD -> MoodSheet(s)
+                                    Sheet.USAGE -> UsageSheet(s)
+                                    Sheet.REPLIES -> ReplyOptions(s)
+                                }
                             }
                         }
                     }

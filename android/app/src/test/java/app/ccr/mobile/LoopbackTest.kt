@@ -57,6 +57,34 @@ class LoopbackTest {
                 assertTrue(phone.call("life/initiative").yes("dry_run"))
                 assertTrue(phone.call("usage/latest").obj("latest").isEmpty())
                 assertEquals(2, phone.messages(final.rows("messages")[2].line().seq).rows("messages").size)
+                val firstVersion = final.rows("messages").last().line()
+                val regenerate = phone.regenerate(firstVersion, "retry-1")
+                assertEquals(regenerate, phone.regenerate(firstVersion,"retry-1"))
+                phone.events(final.long("cursor")).first { it.kind == "turn.completed" }
+                val changed = other.messages()
+                val second = changed.rows("messages").last().line()
+                assertEquals(2L,second.version)
+                val path = "turns/${second.turn}/answers"
+                assertEquals(2,other.call(path).rows("answers").size)
+                assertEquals(3L,phone.select(second, 1).long("version"))
+                val restored = other.messages().rows("messages").last().line()
+                assertEquals(firstVersion.body,restored.body)
+                assertEquals(3L,restored.version)
+                try {
+                    other.select(second, 1)
+                    fail("Selecting on stale version must fail")
+                } catch (e: Status) { assertEquals(409,e.code) }
+                val active = phone.regenerate(restored,"retry-2")
+                try {
+                    phone.cancel(restored.turn,regenerate.str("attempt_id"))
+                    fail("Old attempt must not cancel current retry")
+                } catch (e: Status) { assertEquals(409,e.code) }
+                val stopped = phone.cancel(restored.turn, active.str("attempt_id"))
+                assertEquals("cancelled",stopped.str("regeneration"))
+                assertEquals(restored,other.messages().rows("messages").last().line())
+                val newTurn = phone.post("phone-2","停止测试").str("turn_id")
+                assertEquals("cancelled",phone.cancel(newTurn, "").str("state"))
+                assertTrue(other.messages().rows("messages").last().line().mine)
             }
         }
     }

@@ -9,8 +9,8 @@ android {
         applicationId = "app.ccr.mobile"
         minSdk = 26
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
     }
     testOptions { unitTests.isIncludeAndroidResources = true }
     buildTypes {
@@ -52,6 +52,8 @@ configurations.configureEach {
 }
 
 tasks.withType<Test>().configureEach {
+    // Each Robolectric display profile needs a fresh Android main looper for Compose.
+    forkEvery = 1
     maxHeapSize = "3g"
     inputs.property("loopbackPort", System.getenv("CCR_LOOPBACK_PORT") ?: "")
     systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")

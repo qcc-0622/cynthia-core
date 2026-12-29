@@ -21,6 +21,14 @@ class GatewayTest {
         assertNull(listOf(answer.copy(version = 2)).receipt(sample))
         assertNull(listOf(answer, answer.copy(id = "next")).receipt(sample))
     }
+    @Test fun localDayBoundaries() {
+        val zone = java.time.ZoneId.of("Asia/Shanghai")
+        val line = Line("a", "t", 1, false, "Hi", 1, time = "2026-12-30T15:59:59.999Z")
+        assertEquals(30, line.day(zone)?.dayOfMonth)
+        assertEquals(31, line.copy(time = "2026-12-30T16:00:00Z").day(zone)?.dayOfMonth)
+        assertNull(line.copy(time = "invalid").day(zone))
+        assertNull(line.copy(time = "").day(zone))
+    }
     @Test fun repeatedChunk() {
         val first = """{"attempt_id":"a","part":1,"text":"花"}""".parse()
         val start = (null as Partial?).appendChunk(first)

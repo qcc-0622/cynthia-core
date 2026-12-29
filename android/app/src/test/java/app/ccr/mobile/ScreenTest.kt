@@ -20,11 +20,8 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-@RunWith(RobolectricTestRunner::class)
-@GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [34], qualifiers = "zh-rCN-w420dp-h933dp-xxhdpi")
-class ScreenTest {
-    private fun getNode(view: View, label: String): SemanticsNode {
+abstract class ScreenFixture {
+    protected fun getNode(view: View, label: String): SemanticsNode {
         val root = (view as ViewGroup).descendants.filterIsInstance<RootForTest>().first()
         val nodes = root.semanticsOwner.getAllSemanticsNodes(mergingEnabled = true)
         return nodes.firstOrNull { node ->
@@ -34,17 +31,17 @@ class ScreenTest {
         } ?: error("Missing $label")
     }
 
-    private fun press(view: View, label: String) {
+    protected fun press(view: View, label: String) {
         val click = getNode(view, label).config[SemanticsActions.OnClick]
         assertTrue(click.action?.invoke() == true)
         settle(600)
     }
 
-    private fun settle(ms: Long = 350) {
+    protected fun settle(ms: Long = 350) {
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
     }
 
-    private fun capture(view: View, name: String) {
+    protected fun capture(view: View, name: String) {
         assertTrue(view.width > 0 && view.height > 0)
         val bmp = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
         view.draw(Canvas(bmp))
@@ -54,6 +51,59 @@ class ScreenTest {
         bmp.recycle()
     }
 
+}
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "zh-rCN-w320dp-h640dp-xhdpi")
+class CompactScreenTest : ScreenFixture() {
+    @Test fun compactChatAndLocalVersions() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val activity = controller.get()
+        val s = activity.state
+        val view = activity.window.decorView
+        repeat(40) {
+            if (!s.ready) { Thread.sleep(25); settle(50) }
+        }
+        assertTrue(s.ready && s.demo)
+        s.size = 21
+        settle()
+        capture(view, "COMPACT")
+        val center = getNode(view,"Cynthia").boundsInRoot
+        assertTrue(getNode(view,"缓存监控").boundsInRoot.right < center.left)
+        assertTrue(center.right < getNode(view,"回复选项").boundsInRoot.left)
+        press(view, "回复选项")
+        assertEquals(Sheet.REPLIES,s.sheet)
+        val first = requireNotNull(s.answerTarget)
+        s.answer(first)
+        settle()
+        capture(view, "COMPACT_VERSION")
+        s.openReplies()
+        settle()
+        val second = requireNotNull(s.answerTarget)
+        assertEquals(2L, second.version)
+        assertEquals(2,s.versions.size)
+        val dialog = WindowInspector.getGlobalWindowViews().last { it !== view && it.width > 0 }
+        capture(dialog,"SHEET_VERSIONS")
+        s.answer(second,1)
+        assertEquals(first.body,s.lines.last().body)
+        assertEquals(3L,s.lines.last().version)
+        s.composing="请停止"
+        s.send()
+        assertTrue(s.busy)
+        s.stopReply()
+        settle(800)
+        assertTrue(s.lines.last().mine)
+        assertFalse(s.busy)
+        controller.pause().stop().destroy()
+    }
+
+}
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "zh-rCN-w420dp-h933dp-xxhdpi")
+class ScreenTest : ScreenFixture() {
     @Test fun demoScreensAndReply() {
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         val activity = controller.get()

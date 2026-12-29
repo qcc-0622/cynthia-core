@@ -84,3 +84,9 @@
 - 参阅 android/README.md。使用 /workspace/jdk17、/workspace/android-sdk、/workspace/.gradle、/workspace/.android。离线测试使用 -Drobolectric.dependency.dir=/workspace/scratch/robo。体验包 /workspace/shared/downloads/CCR-0.1.0-preview.apk 和实际界面图册 CCR-android-0.1.pdf。尚待二轮检查跨端同步时序、取消和输入、窄屏适配、打包与复测。
 
 - 主人要求先将第一轮推到 cynthia-core 再做第二轮。远端初始化前无任何分支。预览包、测试截图、设备凭证、数据库、构建目录与本机签名不入库。
+
+## 2026-12-30 · 安卓第二轮
+
+- 第一次推送后核对了远端默认分支 main，首版提交 a5199b6。按主人要求先推第一轮，再提前进行第二轮，第二轮改动暂存于本地分支 work。未部署。
+- 安卓 0.2.0 已接通最后一条回复的版本、重试、选回和取消。服务端继续管理共享对话。聊天日期依据消息时间转换为手机本地日期，21 sp 窄屏回归场景和常规屏幕在独立 JVM 中执行。
+- 测试与局限见 docs/07-roadmap.md。离线预览文件在 /workspace/shared/downloads/CCR-0.2.0-preview.apk 和 CCR-android-0.2.pdf。真实输入法、系统栏、凭证保存和生产环境表现仍待验证。继续只使用合成数据、模拟模型和临时库。

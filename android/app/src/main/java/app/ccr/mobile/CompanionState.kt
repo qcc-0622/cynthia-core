@@ -17,7 +17,7 @@ enum class Screen(val label: String) {
     STYLE("外观与字体"), TOOLS("工具管理"), MEMORY("长期记忆"), CONNECT("网关连接")
 }
 val lifeTabs = listOf(Screen.TODAY, Screen.JOURNAL, Screen.LOG, Screen.PLANS)
-enum class Sheet { MOOD, USAGE }
+enum class Sheet { MOOD, USAGE, REPLIES }
 data class Pending(val id: String, val body: String)
 class CompanionState(app: Application) : AndroidViewModel(app) {
     private val vault = Vault(app)
@@ -74,6 +74,25 @@ class CompanionState(app: Application) : AndroidViewModel(app) {
     var pending by mutableStateOf<Pending?>(null)
     var sending by mutableStateOf(false)
     var workingTurn by mutableStateOf("")
+    var workingAttempt by mutableStateOf("")
+    var editing by mutableStateOf(false)
+    var stopping by mutableStateOf(false)
+    private var retryAnswer: Pair<Line,String>? = null
+    val canAct get() = !editing && !sending && workingTurn.isEmpty() && !stopping
+    var answerTarget by mutableStateOf<Line?>(null)
+    private var demoReplies by mutableStateOf(listOf<String>())
+    private var demoJob: Job? = null
+    private var moodPoll: Job? = null
+    val busy get() = workingTurn.isNotEmpty() || (demo && sending)
+    val retrying get() = retryAnswer?.first == answerTarget
+    val versions: List<Obj> get() {
+        val line = answerTarget ?: return emptyList()
+        if (demo) return demoReplies.mapIndexed { i, text ->
+            buildJsonObject { put("version", i+1); put("content", text) }
+        }
+        val answers = data("turns/${line.turn}/answers")
+        return if (answers.long("version") == line.version) answers.rows("answers") else emptyList()
+    }
     var article by mutableStateOf("")
     val content = mutableStateMapOf<String, Obj>()
     val errors = mutableStateMapOf<String, String>()
@@ -118,6 +137,14 @@ class CompanionState(app: Application) : AndroidViewModel(app) {
         composing = ""
         sync = ""
         workingTurn = ""
+        workingAttempt = ""
+        editing = false
+        stopping = false
+        retryAnswer = null
+        answerTarget = null
+        demoReplies = emptyList()
+        demoJob = null
+        moodPoll = null
         more = false
         partial = null
         pending = null
@@ -223,7 +250,7 @@ class CompanionState(app: Application) : AndroidViewModel(app) {
                 fetching["life/settings"] = false
                 content["life/settings"] = result
                 load("life/mood")
-                content.remove("life/initiative")
+                invalidateInitiative()
                 tell("网关设置已更新")
             } catch (e: Exception) {
                 ensureActive()
@@ -281,17 +308,95 @@ class CompanionState(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun openReplies() {
+        val line = lines.lastOrNull()?.takeIf { !it.mine }
+        answerTarget = line
+        sheet = Sheet.REPLIES
+        if (line == null) return
+        if (demo) {
+            if (demoReplies.isEmpty()) demoReplies = listOf(line.body)
+        } else load("turns/${line.turn}/answers")
+    }
+
+    fun answer(line: Line, target: Long? = null) {
+        if (!canAct) return
+        sheet = null
+        if (line != lines.lastOrNull()) return tell("最新回复已变化，请重新查看")
+        val gate = api
+        if (gate == null) {
+            val text = if (target == null) {
+                if (line.version % 2L == 1L) "明早见。记得看看新开的那朵花。" else "那就把这束花留在窗边吧。"
+            } else demoReplies.getOrNull(target.toInt() - 1) ?: return
+            demoReplies = demoReplies + text
+            lines = lines.dropLast(1) + line.copy(body = text, version = line.version+1, summary = "")
+            return
+        }
+        editing = true
+        scope.launch {
+            try {
+                if (target == null) {
+                    val id = retryAnswer?.takeIf { it.first == line }?.second ?: UUID.randomUUID().toString()
+                    retryAnswer = line to id
+                    gate.regenerate(line, id)
+                } else gate.select(line, target)
+                retryAnswer = null
+                invalidateInitiative()
+                reconnect++
+            } catch (e: Exception) {
+                ensureActive()
+                if (e is Status && e.code in 400..499) retryAnswer = null
+                tell(e.readable())
+                reconnect++
+            } finally { if (isActive) editing = false }
+        }
+    }
+
+    fun stopReply() {
+        if (!busy || stopping) return
+        val gate = api
+        if (gate == null) {
+            demoJob?.cancel()
+            sending = false
+            pending = null
+            return
+        }
+        val turn = workingTurn
+        val attempt = workingAttempt
+        stopping = true
+        scope.launch {
+            try {
+                val result = gate.cancel(turn, attempt)
+                if (result.str("state") == "cancelled" || result.str("regeneration") == "cancelled")
+                    tell("已停止回复")
+                else tell("这轮回复已结束")
+            } catch (e: Exception) {
+                ensureActive()
+                tell(e.readable())
+            } finally {
+                if (isActive) { stopping = false; reconnect++ }
+            }
+        }
+    }
+
+    private fun invalidateInitiative() {
+        val path = "life/initiative"
+        requestIds[path] = requestIds.getOrDefault(path, 0) + 1
+        fetching[path] = false
+        content.remove(path)
+    }
+
     fun send() {
         val text = composing.trim()
-        if (sending || text.isEmpty() || workingTurn.isNotEmpty()) return
+        if (!canAct || text.isEmpty()) return
         if (text.length > 16384) return tell("每条消息最多 16384 个字符")
         val entry = pending?.takeIf { it.body == text } ?: Pending(UUID.randomUUID().toString(), text)
         pending = entry
         sending = true
         val gate = api
-        scope.launch {
+        val job = scope.launch {
             try {
                 if (gate == null) {
+                    demoReplies = emptyList()
                     composing = ""
                     lines = lines + Line(entry.id, "", 0, true, text, 1)
                     delay(550)
@@ -305,12 +410,21 @@ class CompanionState(app: Application) : AndroidViewModel(app) {
                     val receipt = gate.post(entry.id, text)
                     if (composing.trim() == text) composing = ""
                     val turn = receipt.str("turn_id")
-                    if (lines.none { it.turn == turn && !it.mine }) workingTurn = turn
+                    if (lines.none { it.turn == turn && !it.mine } && workingTurn.isBlank()) {
+                        workingTurn = turn
+                        workingAttempt = ""
+                    }
                     if (lines.none { it.id == receipt.str("message_id") }) {
                         lines = lines + Line(receipt.str("message_id"), turn, receipt.long("seq"), true, text, 1)
                     }
-                    // Replaying an idempotent submission can return an already-ended turn.
-                    if (workingTurn.isNotEmpty()) reconnect++
+                    // Keep the current stream and earlier pages when the POST succeeds.
+                    if (workingTurn == turn) {
+                        runCatching { gate.call("turns/$turn") }.getOrNull()?.let { state ->
+                            if (workingTurn == turn && state.str("state") !in listOf("queued", "running")) {
+                                reconnect++
+                            }
+                        }
+                    }
                 }
                 pending = null
             } catch (e: Exception) {
@@ -318,12 +432,14 @@ class CompanionState(app: Application) : AndroidViewModel(app) {
                 tell(e.readable() + "，保留原文再次发送可重试")
             } finally { if (isActive) sending = false }
         }
+        if (gate == null) demoJob = job
     }
 
     private fun refreshCompanion() {
         loadUsage()
         load("life/mood")
-        scope.launch {
+        moodPoll?.cancel()
+        moodPoll = scope.launch {
             repeat(5) {
                 delay(1800)
                 if (data("life/mood").obj("latest").str("status") !in listOf("queued", "running")) return@launch
@@ -342,29 +458,49 @@ class CompanionState(app: Application) : AndroidViewModel(app) {
                 more = page.yes("has_more")
                 partial = null
                 sync = ""
-                val last = lines.lastOrNull()?.takeIf { it.mine }?.turn
-                workingTurn = if (last != null && gate.call("turns/$last").str("state") in listOf("queued", "running")) last else ""
+                val last = lines.lastOrNull()?.turn
+                val state = if (last != null) gate.call("turns/$last") else empty
+                val active = state.str("state") in listOf("queued", "running")
+                workingTurn = if (active) last.orEmpty() else ""
+                workingAttempt = if (active) state.str("attempt_id") else ""
+                if (!active && lines.lastOrNull()?.mine == true && state.str("state") in listOf("failed","interrupted"))
+                    tell("上次回复未完成")
+                if (retryAnswer?.first != lines.lastOrNull()) retryAnswer = null
                 refreshCompanion()
                 gate.events(page.long("cursor")).collect { event ->
                     backoff = 1000
                     val d = event.data
                     when (event.kind) {
-                        "text.delta" -> partial = partial.appendChunk(d)
-                        "turn.started" -> { partial = null; workingTurn = d.str("turn_id") }
+                        "text.delta" -> {
+                            partial = partial.appendChunk(d)
+                            workingTurn = d.str("turn_id")
+                            workingAttempt = d.str("attempt_id")
+                        }
+                        "turn.started", "regeneration.queued" -> {
+                            partial = null
+                            workingTurn = d.str("turn_id")
+                            workingAttempt = d.str("attempt_id")
+                        }
                         "message.created", "message.updated" -> {
                             val msg = d.line()
                             lines = (lines.filterNot { it.id == msg.id } + msg).sortedBy { it.seq }
                             if (!msg.mine) partial = null
-                            content.remove("life/initiative")
+                            invalidateInitiative()
+                            if (event.kind == "message.updated") refreshCompanion()
                         }
                         "message.deleted" -> {
                             lines = lines.filterNot { it.id == d.str("id") }
+                            invalidateInitiative()
                             refreshCompanion()
                         }
-                        else -> if (event.kind.startsWith("turn.")) {
-                            partial = null
-                            if (workingTurn == d.str("turn_id")) workingTurn = ""
-                            if (event.kind != "turn.completed") tell("这次回复未完成")
+                        else -> if (event.kind.startsWith("turn.") || event.kind.startsWith("regeneration.")) {
+                            if (workingTurn == d.str("turn_id")) {
+                                workingTurn = ""
+                                workingAttempt = ""
+                                partial = null
+                            }
+                            if (event.kind.endsWith("failed") || event.kind.endsWith("interrupted"))
+                                tell("这次回复未完成")
                             refreshCompanion()
                         }
                     }

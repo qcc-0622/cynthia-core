@@ -32,8 +32,8 @@ import java.util.Locale
     val state = rememberLazyListState()
     val last = s.latest
     val notes = s.data("life/mood").rows("notes").associate { it.str("message_id") to it.str("label") }
-    val date = if (s.demo) LocalDate.of(2026, 6, 14) else LocalDate.now()
-    val label = DateTimeFormatter.ofPattern("MMMM d, EEEE", Locale.ENGLISH)
+    val history = s.lines.asReversed()
+    val zone = ZoneId.systemDefault()
     val focus = LocalFocusManager.current
     val nearBottom by remember { derivedStateOf { state.firstVisibleItemIndex <= 1 } }
     val expanded = remember { mutableStateMapOf<String, Boolean>() }
@@ -57,18 +57,26 @@ import java.util.Locale
                     }
                 }
             }
-            items(s.lines.asReversed(), key = { "msg-" + it.id }) { line ->
+            itemsIndexed(history, key = { _, line -> "msg-" + line.id }) { index, line ->
                 val key = line.id + "/" + line.version
                 Column {
+                    if (!s.demo) {
+                        val previous = history.getOrNull(index + 1)
+                        val day = remember(line.time, zone) { line.day(zone) }
+                        val earlier = remember(previous?.time, zone) { previous?.day(zone) }
+                        if (day != null && day != earlier) {
+                            DateDivider(day.format(dayLabel), Modifier.padding(bottom = 9.dp))
+                        }
+                    }
                     Bubble(s, line, expanded[key] == true) { expanded[key] = expanded[key] != true }
                     notes[line.id]?.takeIf { s.settings.yes("show_notes") || !s.demo }?.let { note ->
                         Txt("♡  $note", 13, Accent, Modifier.padding(start = (s.avatars + 10).dp)
                             .clickable { s.sheet = Sheet.MOOD }.padding(vertical=3.dp))
                     }
                     if (s.displayUsage && last != null && last.str("message_id") == line.id) {
-                        val alert = when (last.str("range_status")) {
-                            "high" -> "  · 偏高"
-                            "low" -> "  · 偏低"
+                        val alert = when {
+                            last.long("input") > s.high -> "  · 偏高"
+                            last.long("input") < s.low -> "  · 偏低"
                             else -> ""
                         }
                         Txt("↑ ${last.count("input")}    ↓ ${last.count("output")}    命中 ${last.pct("cache_ratio")}$alert  ›",
@@ -79,13 +87,8 @@ import java.util.Locale
                 }
             }
             if (s.more) item { TextButton(onClick = s::older) { Text(if (s.loadingOlder) "读取中…" else "更早的消息") } }
-            item {
-                Row(Modifier.fillMaxWidth().padding(horizontal=14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.weight(1f)) { DividerLine() }
-                    Txt((if (s.demo) "离线演示  ·  " else "") + date.format(label), 13, Accent,
-                        Modifier.clickable { s.go(Screen.CONNECT) }.padding(horizontal=14.dp), italic=true)
-                    Box(Modifier.weight(1f)) { DividerLine() }
-                }
+            if (s.demo) item {
+                DateDivider("离线演示  ·  June 14, Sunday", Modifier.clickable { s.go(Screen.CONNECT) })
             }
         }
         if (!nearBottom) {
@@ -117,6 +120,16 @@ import java.util.Locale
                 }
             }
         }
+    }
+}
+
+private val dayLabel = DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日  EEEE", Locale.CHINA)
+
+@Composable private fun DateDivider(text: String, modifier: Modifier) {
+    Row(modifier.fillMaxWidth().padding(horizontal=14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f)) { DividerLine() }
+        Txt(text, 13, Accent, Modifier.padding(horizontal=14.dp), italic=true)
+        Box(Modifier.weight(1f)) { DividerLine() }
     }
 }
 
@@ -179,12 +192,15 @@ import java.util.Locale
     val buttons: @Composable () -> Unit = {
         Glyph(Lucide.Mic, "语音输入") { s.tell("可使用系统键盘的语音输入") }
         val hasText = s.composing.isNotBlank()
+        val busy = s.busy
         Box(Modifier.padding(end=5.dp).size(37.dp).clip(CircleShape).background(Accent)
             .clickable {
-                if (hasText) { s.plus = false; s.send() }
+                if (busy) s.stopReply()
+                else if (hasText) { s.plus = false; s.send() }
                 else s.tell("语音通话尚未开放")
             }, Alignment.Center) {
-            Icon(if (hasText) Lucide.ArrowUp else Lucide.AudioLines, if (hasText) "发送" else "语音",
+            Icon(if (busy) Lucide.Square else if (hasText) Lucide.ArrowUp else Lucide.AudioLines,
+                if (busy) "停止回复" else if (hasText) "发送" else "语音",
                 Modifier.size(20.dp), tint=Color.White)
         }
     }
@@ -200,7 +216,7 @@ import java.util.Locale
                     textStyle=LocalTextStyle.current.copy(fontSize=s.size.sp, lineHeight=(s.size * 1.45f).sp),
                     decorationBox={ field ->
                         Box {
-                            if (s.composing.isEmpty()) Txt("写点什么…", s.size, Muted)
+                            if (s.composing.isEmpty()) Txt(if (s.demo) "离线演示…" else "写点什么…", s.size, Muted, lines=1)
                             field()
                         }
                     })

@@ -1,6 +1,8 @@
 package app.ccr.mobile
 
 import java.io.IOException
+import java.time.*
+import java.time.format.DateTimeParseException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
@@ -39,7 +41,7 @@ fun Throwable.readable() = when (this) {
         401 -> "凭证无效，请检查网关连接"
         403 -> "当前设备没有读取权限"
         404 -> "网关未开启这项服务，请检查地址和权限"
-        409 -> "设置已在别处更改，请刷新后重试"
+        409 -> "内容已变化或正在生成，请刷新后重试"
         422 -> "请检查输入内容或设置组合"
         else -> "网关返回 $code，请稍后重试"
     }
@@ -51,6 +53,12 @@ data class Line(
     val id: String, val turn: String, val seq: Long, val mine: Boolean, val body: String,
     val version: Long, val summary: String = "", val time: String = ""
 )
+fun Line.day(zone: ZoneId): LocalDate? {
+    if (time.isBlank()) return null
+    return try { Instant.parse(time).atZone(zone).toLocalDate() }
+    catch (_: DateTimeParseException) { null }
+}
+
 fun Obj.line() = Line(
     str("id"), str("turn_id"), long("seq"), str("role") == "user", str("content"),
     long("version"), str("thinking_summary"), str("created_at")
@@ -118,6 +126,30 @@ class Gateway(val address: String, private val token: String, transport: OkHttpC
         put("client_message_id", id)
         put("content", text)
     })
+
+    suspend fun cancel(turn: String, attempt: String): Obj {
+        require(turn.matches(identifier) && (attempt.isEmpty() || attempt.matches(identifier)))
+        val suffix = if (attempt.isEmpty()) "" else "?attempt_id=$attempt"
+        return call("turns/$turn/cancel$suffix", "POST", empty)
+    }
+
+    suspend fun regenerate(line: Line, requestId: String): Obj {
+        require(!line.mine && line.turn.matches(identifier))
+        return call("turns/${line.turn}/regenerate", "POST", buildJsonObject {
+            put("request_id", requestId)
+            put("version", line.version)
+        })
+    }
+
+    suspend fun select(line: Line, target: Long): Obj {
+        require(!line.mine && line.turn.matches(identifier) && target in 1 until line.version)
+        return call("turns/${line.turn}/select", "POST", buildJsonObject {
+            put("version", line.version)
+            put("target_version", target)
+        })
+    }
+
+    private val identifier = Regex("[A-Za-z0-9_-]{1,128}")
 
     // Durable changes are reconciled against a new snapshot. Deltas never advance the cursor.
     fun events(cursor: Long): Flow<Event> = callbackFlow {
