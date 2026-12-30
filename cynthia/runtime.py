@@ -334,8 +334,10 @@ class Runtime:
                             approval_id=uuid4().hex if write else None,
                             deadline=int(time.time()) + (24 if write else 6))
             decision = await self._request_approval(job, call) if write else None
-            if not await self.write(self.store.reserve_tool, job, call, used_memory=used_memory,
-                                    decision=decision):
+            reserved = await self.write(self.store.reserve_tool, job, call, used_memory=used_memory,
+                                        decision=decision)
+            self.notify()
+            if not reserved:
                 raise RuntimeError("Inactive tool request")
             if write and decision != "approved":
                 raise RuntimeError("Write not approved")
@@ -351,8 +353,11 @@ class Runtime:
                     result = await services.gateway.call_tool(call)
             except ToolDenied as exc:
                 await self.write(self.store.settle_tool, exc.audit)
+                self.notify()
                 raise
-            if not await self.write(self.store.settle_tool, result):
+            settled = await self.write(self.store.settle_tool, result)
+            self.notify()
+            if not settled:
                 raise RuntimeError("Duplicate tool result")
             attempt = uuid4().hex
             payload = continuation(payload, text, tool, result.result, attempt)
@@ -383,6 +388,7 @@ class Runtime:
                             audit = await self.services.gateway.lookup_tool(key)
                         if audit is not None:
                             await self.write(self.store.settle_tool, audit)
+                            self.notify()
                     except Exception as exc:
                         log.warning("Tool audit unavailable (%s)", type(exc).__name__)
                 if self.services.ombre.receipts is not None:

@@ -240,6 +240,7 @@ data: {"turn_id":"t7…","attempt_id":"g1…","tool_id":17,"name":"mcp.weather.f
 | 其他 | 使用工具 |
 
 - 事件**不含**调用参数、工具结果和动作键。
+- 补拉时事件内容按**当前**状态生成：例如中断时实时收到的是 `unknown`，之后补到回执，补拉同一条 `tool.finished` 会显示最终状态。迟到回执没有可靠耗时，`duration_ms` 为 `null`。客户端按 `tool_id` 取最后一次状态即可。
 - 需要写入审批的工具（`lab.notes.create`）在主人做出决定**之后**才发 `tool.started`。拒绝或超时会连发 `tool.started` 和 `status=failed` 的 `tool.finished`。审批流程本身（`GET/POST /v1/turns/{id}/approval`）不变。
 - 工具启用时生成中的中间文字仍然保密，聊天正文以最终消息事件为准。
 

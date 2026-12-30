@@ -8,8 +8,9 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 from uuid import uuid4
 
-from . import context, controls, delivery, initiative, life, media, metrics, profile, quotes, versions
+from . import context, controls, delivery, initiative, life, media, metrics, profile, quotes, tools, versions
 from .privacy import sensitive
+from .tools import label as tools_label
 
 
 class Conflict(Exception):
@@ -120,7 +121,8 @@ PRAGMA user_version=5;
 COMMIT;
 """
 
-_STEPS = [(profile.SCHEMA, profile.COLUMNS), (quotes.SCHEMA, quotes.COLUMNS)]
+_STEPS = [(profile.SCHEMA, profile.COLUMNS), (quotes.SCHEMA, quotes.COLUMNS),
+          (tools.ACTIVITY_SCHEMA, tools.ACTIVITY_COLUMNS)]
 UNSET = object()
 LATEST = 17 + len(_STEPS)
 
@@ -253,11 +255,13 @@ class Store:
             if row:
                 self._finish(db, row["id"], "interrupted")
 
-    def _event(self, db, kind, turn_id, message_id=None):
+    def _event(self, db, kind, turn_id, message_id=None, ref=None):
         event_id = db.execute(
             """INSERT INTO events(kind,turn_id,message_id,attempt_id)
                SELECT ?,id,?,attempt_id FROM turns WHERE id=?""", (kind, message_id, turn_id)
         ).lastrowid
+        if ref is not None:
+            db.execute("UPDATE events SET ref=? WHERE id=?", (ref, event_id))
         db.execute("DELETE FROM events WHERE id<=?", (event_id - self.event_retention,))
         return event_id
 
@@ -561,10 +565,11 @@ class Store:
                         edits=db.execute("SELECT edits FROM deployment").fetchone()[0])
 
     def _finish(self, db, turn_id, state):
-        db.execute(
+        for (key,) in db.execute(
             """UPDATE tool_calls SET state='unknown' WHERE state='in_flight'
-               AND generation_id=(SELECT attempt_id FROM turns WHERE id=?)""", (turn_id,)
-        )
+               AND generation_id=(SELECT attempt_id FROM turns WHERE id=?) RETURNING action_key""", (turn_id,)
+        ).fetchall():
+            self._event(db, "tool.finished", turn_id, ref=key)
         regenerated = db.execute(
             """UPDATE regenerations SET state=?
                WHERE attempt_id=(SELECT attempt_id FROM turns WHERE id=?)
@@ -710,9 +715,11 @@ class Store:
         with self._transaction(write=True) as db:
             if call.name in controls.read(db)[1].disabled_tools:
                 return False
-            return bool(db.execute(
-                """INSERT INTO tool_calls(action_key,generation_id,attempt_id,name,state,decision)
-                   SELECT ?,t.attempt_id,u.attempt_id,?,?,? FROM turns t
+            reserved = bool(db.execute(
+                """INSERT INTO tool_calls(action_key,generation_id,attempt_id,name,state,decision,seq,finished_at)
+                   SELECT ?,t.attempt_id,u.attempt_id,?,?,?,
+                          (SELECT COALESCE(MAX(seq),0)+1 FROM tool_calls),
+                          CASE WHEN ? THEN strftime('%Y-%m-%dT%H:%M:%fZ','now') END FROM turns t
                    JOIN usage u ON u.turn_id=t.id
                    WHERE t.id=? AND t.state='running' AND t.attempt_id=?
                      AND (NOT ? OR NOT t.memory_disabled)
@@ -723,24 +730,42 @@ class Store:
                    ON CONFLICT DO NOTHING""",
                 (call.action_key, call.name,
                  "failed" if decision in ("denied", "expired") else "in_flight", decision,
+                 decision in ("denied", "expired"),
                  job["id"], job["attempt_id"], used_memory,
                  call.attempt_id),
             ).rowcount)
+            if reserved:
+                self._event(db, "tool.started", job["id"], ref=call.action_key)
+                if decision in ("denied", "expired"):
+                    self._event(db, "tool.finished", job["id"], ref=call.action_key)
+            return reserved
+
+    def _tool_finished(self, db, keys):
+        for key in keys:
+            row = db.execute("""SELECT u.turn_id FROM tool_calls c JOIN usage u ON u.attempt_id=c.attempt_id
+                                WHERE c.action_key=?""", (key,)).fetchone()
+            if row:
+                self._event(db, "tool.finished", row[0], ref=key)
 
     def not_dispatched(self, key):
         with self._transaction(write=True) as db:
-            db.execute(
-                """UPDATE tool_calls SET state='failed' WHERE action_key=? AND decision='approved'
-                   AND state IN ('in_flight','unknown') AND audit_id IS NULL""", (key,),
-            )
+            self._tool_finished(db, [r[0] for r in db.execute(
+                """UPDATE tool_calls SET state='failed',finished_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+                   WHERE action_key=? AND decision='approved'
+                   AND state IN ('in_flight','unknown') AND audit_id IS NULL RETURNING action_key""", (key,),
+            ).fetchall()])
 
     def settle_tool(self, audit):
         with self._transaction(write=True) as db:
-            return bool(db.execute(
-                """UPDATE tool_calls SET state=?,audit_id=?
-                   WHERE action_key=? AND state IN ('in_flight','unknown')""",
+            # A late receipt after an interruption has no reliable duration.
+            keys = [r[0] for r in db.execute(
+                """UPDATE tool_calls SET state=?,audit_id=?,
+                   finished_at=CASE WHEN state='in_flight' THEN strftime('%Y-%m-%dT%H:%M:%fZ','now') END
+                   WHERE action_key=? AND state IN ('in_flight','unknown') RETURNING action_key""",
                 (audit.status, audit.audit_id, audit.action_key),
-            ).rowcount)
+            ).fetchall()]
+            self._tool_finished(db, keys)
+            return bool(keys)
 
     def unknown_tools(self):
         with self._transaction() as db:
@@ -882,11 +907,20 @@ class Store:
             ).fetchone()
             tools = db.execute(
                 """SELECT c.generation_id,c.attempt_id,c.next_attempt,c.name,c.state,
-                          c.audit_id,c.created_at,c.decision FROM tool_calls c
+                          c.audit_id,c.created_at,c.decision,c.seq AS tool_id,c.finished_at,
+                          (julianday(c.finished_at)-julianday(c.created_at))*86400000.0 AS duration_ms
+                   FROM tool_calls c
                    JOIN usage u ON u.attempt_id=c.attempt_id
                    WHERE u.turn_id=? ORDER BY c.rowid""", (turn_id,)
             )
-            return {"usage": [self._usage_row(row) for row in usage], "tools": [dict(row) for row in tools],
+            rows = []
+            for row in tools:
+                item = dict(row)
+                item["label"] = tools_label(item["name"])
+                if item["duration_ms"] is not None:
+                    item["duration_ms"] = max(0, round(item["duration_ms"]))
+                rows.append(item)
+            return {"usage": [self._usage_row(row) for row in usage], "tools": rows,
                     "memory": dict(export) if export else None}
 
     def skip_export(self, turn_id: str) -> bool:
@@ -961,10 +995,10 @@ class Store:
                 raise CursorExpired
             result = []
             for event in db.execute(
-                """SELECT id,kind,turn_id,message_id,attempt_id FROM events
+                """SELECT id,kind,turn_id,message_id,attempt_id,ref FROM events
                    WHERE id>? ORDER BY id LIMIT 100""", (after,)
             ):
-                event_id, kind, turn_id, message_id, attempt_id = event
+                event_id, kind, turn_id, message_id, attempt_id, ref = event
                 if message_id:
                     data = dict(db.execute(
                         f"SELECT {_MESSAGE},deleted FROM messages WHERE id=?", (message_id,)
@@ -974,6 +1008,10 @@ class Store:
                         data = {key: data[key] for key in ("id", "seq", "turn_id", "version")}
                     else:
                         media.decorate(db, data)
+                elif ref and kind in ("tool.started", "tool.finished"):
+                    row = db.execute(tools.ACTIVITY_SELECT + " WHERE c.action_key=?", (ref,)).fetchone()
+                    data = {"turn_id": turn_id, "attempt_id": row["generation_id"],
+                            **tools.activity_row(row, started=kind == "tool.started")}
                 else:
                     data = {"turn_id": turn_id, "attempt_id": attempt_id}
                     if kind == "turn.completed":

@@ -54,6 +54,34 @@ def revision(names):
     return REVISION if names else "none-v1"
 
 
+LABELS = {WEATHER: "查天气", CALENDAR: "看日程", NOTE: "写便签", "core.ask_user": "提问"}
+
+ACTIVITY_SCHEMA = """
+CREATE UNIQUE INDEX IF NOT EXISTS tool_seq ON tool_calls(seq);
+UPDATE tool_calls SET seq=rowid WHERE seq IS NULL
+"""
+ACTIVITY_COLUMNS = [("events", "ref", "TEXT"), ("tool_calls", "finished_at", "TEXT"),
+                    ("tool_calls", "seq", "INTEGER")]
+_STATUS = {"in_flight": "started", "completed": "succeeded", "failed": "failed", "unknown": "unknown"}
+
+
+def label(name):
+    return LABELS.get(name, "使用工具")
+
+
+def activity_row(row, *, started=False):
+    """Public view of one call: no arguments, results, audit or action keys."""
+    duration = row["duration_ms"]
+    return {"tool_id": row["seq"], "name": row["name"], "label": label(row["name"]),
+            "status": "started" if started else _STATUS[row["state"]],
+            "started_at": row["created_at"],
+            "duration_ms": None if started or duration is None else max(0, round(duration))}
+
+
+ACTIVITY_SELECT = """SELECT c.seq,c.name,c.state,c.created_at,c.finished_at,c.generation_id,c.action_key,
+    (julianday(c.finished_at)-julianday(c.created_at))*86400000.0 AS duration_ms FROM tool_calls c"""
+
+
 def risk(name):
     return "write" if name == NOTE else "readonly"
 

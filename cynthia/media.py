@@ -70,11 +70,28 @@ def decorate(db, message):
                          (message["turn_id"], message["version"])).fetchone()
         if row:
             message["thinking_summary"] = row[0]
+        used = tool_activity(db, message["turn_id"], message["version"])
+        if used:
+            message["tools"] = used
     else:
         row = db.execute("SELECT name,mime FROM attachments WHERE turn_id=?", (message["turn_id"],)).fetchone()
         if row:
             message["attachment"] = dict(row)
     return message
+
+
+def tool_activity(db, turn_id, version):
+    """Tools of the generation that produced this answer version."""
+    from . import tools
+    final = db.execute("SELECT attempt_id FROM answer_metrics WHERE turn_id=? AND version=?",
+                       (turn_id, version)).fetchone()
+    if not final:
+        return []
+    rows = db.execute(tools.ACTIVITY_SELECT + """ WHERE c.generation_id=COALESCE(
+                          (SELECT generation_id FROM tool_calls WHERE next_attempt=?
+                           OR (attempt_id=? AND name='core.ask_user')), ?) ORDER BY c.seq""",
+                      (final[0], final[0], final[0])).fetchall()
+    return [{k: v for k, v in tools.activity_row(row).items() if k != "started_at"} for row in rows]
 
 
 def context_blocks(db, turn_id):
