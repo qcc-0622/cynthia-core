@@ -178,6 +178,9 @@ class ScreenTest : ScreenFixture() {
                     getNode(view,"7 小时 32 分")
                     capture(view,"HEALTH_SAMPLE")
                     press(view,"放入输入框")
+                    val share = WindowInspector.getGlobalWindowViews().last { it !== view && it.width > 0 }
+                    getNode(share,"健康数据会进入聊天")
+                    press(share,"继续")
                     assertEquals(Screen.CHAT,s.page)
                     assertTrue(s.composing.contains("6248 步"))
                     assertEquals(9,s.lines.size)

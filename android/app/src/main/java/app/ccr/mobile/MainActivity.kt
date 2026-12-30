@@ -171,8 +171,6 @@ val LocalChrome = staticCompositionLocalOf { Chrome() }
 @Composable fun Heading(text: String) {
     Row(Modifier.padding(top = 21.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Txt(text, 18, strong = true, family = face)
-        Spacer(Modifier.width(14.dp))
-        DividerLine()
     }
 }
 @Composable fun Entry(label: String, value: String = "", icon: ImageVector? = null,
@@ -394,9 +392,6 @@ private fun AnimatedContentTransitionScope<Screen?>.stackMotion(back: Boolean, d
             else scrolls.getOrPut(page) { ScrollState(0) }
         Column(Modifier.weight(1f).fillMaxWidth().then(modifier).verticalScroll(scroll)
             .padding(horizontal=19.dp).padding(bottom=24.dp + bottom)) {
-            if (s.demo && page != Screen.CONNECT && page != Screen.STYLE)
-                Txt("离线演示", 12, Accent, Modifier.align(Alignment.CenterHorizontally)
-                    .clickable { s.go(Screen.CONNECT) }.padding(3.dp))
             when (page) {
                 in lifeTabs -> {
                     LifeTabs(s,page)

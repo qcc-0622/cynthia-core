@@ -113,7 +113,7 @@ import java.util.Locale
             }
             if (s.more) item { TextButton(onClick = s::older) { Text(if (s.loadingOlder) "读取中…" else "更早的消息") } }
             if (s.demo) item {
-                DateDivider("离线演示  ·  June 14, Sunday", Modifier.clickable { s.go(Screen.CONNECT) })
+                DateDivider("June 14, Sunday", Modifier)
             }
         }
         if (!nearBottom) {
@@ -125,11 +125,19 @@ import java.util.Locale
     }
 }
 
+// The one place that says the app is offline or out of sync. Tapping it
+// opens the gateway connection or retries.
 @Composable fun SyncNotice(s: CompanionState) {
-    if (s.sync.isBlank()) return
+    val text = when {
+        s.sync.isNotBlank() -> s.sync + " · 点此重连"
+        s.demo -> "离线演示"
+        else -> return
+    }
     Box(Modifier.fillMaxWidth(), Alignment.Center) {
-        Txt(s.sync + " · 点此重连", 13, Accent, Modifier.background(Card, CircleShape)
-            .clickable { s.reconnect++ }.padding(horizontal=12.dp, vertical=6.dp))
+        Txt(text, 13, Accent, Modifier.background(Card, CircleShape).border(1.dp, Rule, CircleShape)
+            .clickable(onClickLabel = if (s.sync.isNotBlank()) "重连" else "连接网关") {
+                if (s.sync.isNotBlank()) s.reconnect++ else s.go(Screen.CONNECT)
+            }.heightIn(min=32.dp).padding(horizontal=12.dp, vertical=5.dp))
     }
 }
 
@@ -312,7 +320,7 @@ private val dayLabel = DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日  EEEE",
                     textStyle=LocalTextStyle.current.copy(fontSize=s.size.sp, lineHeight=(s.size * 1.45f).sp),
                     decorationBox={ field ->
                         Box {
-                            if (s.composing.isEmpty()) Txt(if (s.demo) "离线演示…" else "写点什么…", s.size, Muted, lines=1)
+                            if (s.composing.isEmpty()) Txt("写点什么…", s.size, Muted, lines=1)
                             field()
                         }
                     })

@@ -33,7 +33,6 @@ import kotlinx.serialization.json.*
         Entry(if (s.retrying) "重试上次请求" else "重新生成", icon=Lucide.RotateCcw) { regenerate=true }
         if (answers.size > 1) {
             Heading("回复版本")
-            Txt("选择旧版本会更新共享对话，不会再次请求模型。",13,Muted)
             answers.asReversed().forEach { row ->
                 val number = row.long("version")
                 val selected = number == line.version

@@ -120,7 +120,7 @@ private fun CompanionState.read(entry: Obj) {
             else {
                 Txt(entry.str("created_at").take(16),16,Muted,Modifier.padding(top=14.dp))
                 Txt(entry.str("title"),25,modifier=Modifier.padding(vertical=10.dp),strong=true)
-                Txt("来自网关 · 只读   "+entry.str("mood"),14,Muted,Modifier.padding(bottom=17.dp))
+                if (entry.str("mood").isNotBlank()) Txt(entry.str("mood"),14,Muted,Modifier.padding(bottom=17.dp))
                 DividerLine()
                 SelectionContainer {
                     Text(entry.str("content"),Modifier.padding(top=20.dp),color=Ink,
@@ -152,7 +152,6 @@ private fun CompanionState.read(entry: Obj) {
                     }
                 } else Entry(item.str("task").readableWord(),item.str("state").readableWord(),hint=item.whenText("due"))
             }
-            Txt("收到新消息时，原计划会自动取消。",13,Muted,Modifier.padding(vertical=12.dp))
             Entry("主动联系记录",icon=Lucide.Send) { s.go(Screen.CONTACT) }
             confirmation?.let { id ->
                 AlertDialog(onDismissRequest={confirmation=null},title={Text("取消这次回看？")},
@@ -161,7 +160,6 @@ private fun CompanionState.read(entry: Obj) {
             }
         }
         Screen.CONTACT -> {
-            Txt(if (s.outreach.strings("deliver").isEmpty() || s.demo) "仅自己可见  ·  演练中，不会外发" else "已允许主动来信  ·  仅展示未投递的草稿",14,Muted,Modifier.padding(vertical=14.dp))
             val drafts = initiative.rows("drafts")
             if (drafts.isEmpty()) Problem(s,"life/initiative","当前没有有效草稿")
             drafts.forEach {

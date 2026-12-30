@@ -224,5 +224,4 @@ private fun readBounded(input: java.io.InputStream, limit: Int): ByteArray {
         }
     }
     if(more) TextButton(onClick={before=matches.lastOrNull()?.seq}) {Text("更早的结果")}
-    if(matches.isNotEmpty()) Txt("点按结果即可引用",13,Muted)
 }

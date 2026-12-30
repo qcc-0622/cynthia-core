@@ -173,5 +173,4 @@ fun Obj.cash() = num("cost")?.let { "¥%.2f".format(Locale.US, it) } ?: "—"
             }
         }) { Text("保存") }
     }
-    Txt("超出常用范围时，在最新回复下标注偏高或偏低。",13,Muted,Modifier.padding(top=10.dp))
 }
