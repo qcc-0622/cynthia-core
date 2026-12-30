@@ -94,8 +94,9 @@ import androidx.compose.foundation.text.KeyboardOptions
             Heading("偏好设置")
             Entry("外观与字体","${s.size} sp",Lucide.ALargeSmall) {s.go(Screen.STYLE)}
             NotificationSettings(s)
-            Txt("CCR  0.6",13,Muted,Modifier.padding(vertical=17.dp))
+            Txt("CCR  0.7",13,Muted,Modifier.padding(vertical=17.dp))
         }
+        Screen.HEALTH -> HealthPage(s)
         Screen.STYLE -> Appearance(s)
         Screen.BUDGET -> BudgetPage(s)
         Screen.TOOLS -> {

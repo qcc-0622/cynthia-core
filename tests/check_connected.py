@@ -58,7 +58,7 @@ def local_endpoint(llm, requests):
     return app
 
 
-async def exercise(root, gateway_root, brain_root, llm, question, require_draft, publish=False):
+async def exercise(root, gateway_root, brain_root, llm, question, require_draft, publish=False, launcher=False):
     gw = root / "site"
     gw.mkdir()
     check_ombre.isolate(brain_root, root)
@@ -90,9 +90,7 @@ async def exercise(root, gateway_root, brain_root, llm, question, require_draft,
         profile = root / "profile.txt"
         profile.write_text(PERSONA)
         requests = []
-        services = await stack.enter_async_context(connected_services(
-            ledger=root / "inference.db", persona_file=profile, brain_client=memory, chat=REF,
-            outreach=(REF,), drafts=(REF,), include_portrait=True, transport=httpx.ASGITransport(local_endpoint(llm, requests))))
+        transport = httpx.ASGITransport(local_endpoint(llm,requests))
         host = main.app
         now = datetime(2026, 6, 13, 9, 30, tzinfo=TZ).timestamp()
         event = now + 4 * 3600
@@ -103,15 +101,31 @@ async def exercise(root, gateway_root, brain_root, llm, question, require_draft,
         async def snapshot():
             return [{"resolved": False, "review_at": event - 3600, "expires_at": event}]
 
-        mount_companion(host, path=root / "core.db", bindings={"fixture": "phone"}, owner="phone",
-                        services=services, enable_ccr_delivery=publish,
-                        outreach=Adapters({"cynthia": Endpoint("phone", lambda: True)},
-                            readers={"calendar": calendar_reader(appointments), "memory": memory_reader(snapshot)}))
-        await stack.enter_async_context(host.router.lifespan_context(host))
+        readers={"calendar":calendar_reader(appointments),"memory":memory_reader(snapshot)}
+        phone="fixture"
+        if launcher:
+            from gateway_lab.launch import Settings, build
+            phone="synthetic-testing-phone-token"
+            config=Settings.model_validate_json(json.dumps(dict(phone_token=phone,brain_token=check_ombre.TOKEN,
+                brain_url="https://127.0.0.1",persona_file=str(profile),directory=str(root),
+                chat=REF,outreach=[REF],draft=[REF],include_portrait=True,ccr_delivery=publish)))
+            assert isinstance(memory._transport,httpx.ASGITransport)
+            app=build(host,config,model_transport=transport,brain_transport=memory._transport)
+        else:
+            services = await stack.enter_async_context(connected_services(
+                ledger=root / "inference.db",persona_file=profile,brain_client=memory,chat=REF,
+                outreach=(REF,),drafts=(REF,),include_portrait=True,transport=transport))
+            mount_companion(host,path=root / "core.db",bindings={phone:"phone"},owner="phone",
+                            services=services,enable_ccr_delivery=publish,
+                            outreach=Adapters({"cynthia":Endpoint("phone",lambda:True)},readers=readers))
+            app=host
+        await stack.enter_async_context(app.router.lifespan_context(app))
         client = await stack.enter_async_context(httpx.AsyncClient(base_url="http://local" + PREFIX,
-            transport=httpx.ASGITransport(host), headers={"Authorization": "Bearer fixture"}))
+            transport=httpx.ASGITransport(app), headers={"Authorization": "Bearer "+phone}))
         rt = host.state.companion.state.runtime
         life = rt.store.life
+        if launcher:
+            life.adapters.readers.update(readers)
         life.clock = lambda: now
         cfg = dict(keepalive_enabled=True, min_minutes=180, max_minutes=180, quiet_start=0, quiet_end=0,
                    outreach=dict(channels=["cynthia"], sources=["calendar", "memory"], model=REF,
@@ -170,6 +184,7 @@ if __name__ == "__main__":
     parser.add_argument("gateway_root", type=Path)
     parser.add_argument("brain_root", type=Path)
     parser.add_argument("weights", type=Path)
+    parser.add_argument("--launcher", action="store_true")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--require-draft", action="store_true")
     mode.add_argument("--require-ccr", action="store_true", help="Publish to the temporary CCR timeline only")
@@ -184,7 +199,7 @@ if __name__ == "__main__":
     original = Path.cwd()
     with tempfile.TemporaryDirectory() as temp:
         try:
-            asyncio.run(exercise(Path(temp), gateway_root, brain_root, llm, question, opts.require_draft, opts.require_ccr))
+            asyncio.run(exercise(Path(temp), gateway_root, brain_root, llm, question, opts.require_draft, opts.require_ccr, opts.launcher))
         finally:
             os.chdir(original)
             llm.close()

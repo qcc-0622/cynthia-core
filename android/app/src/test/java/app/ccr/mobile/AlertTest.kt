@@ -26,6 +26,9 @@ class AlertTest {
         val key = Alerts.generation(ctx)!!
         assertTrue(jobs.allPendingJobs.any { it.isPeriodic && it.isPersisted })
         assertFalse(Alerts.post(ctx,key,4))
+        Alerts.chatVisible=true
+        assertFalse(Alerts.post(ctx,key,5))
+        Alerts.chatVisible=false
         assertTrue(Alerts.post(ctx,key,5))
         assertFalse(Alerts.post(ctx,key,5))
         val notice = manager.activeNotifications.single().notification

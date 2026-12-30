@@ -1,0 +1,14 @@
+{
+  "phone_token": "",
+  "brain_url": "https://brain.invalid",
+  "brain_token": "",
+  "directory": "/var/lib/ccr",
+  "persona_file": "/run/ccr/persona.txt",
+  "chat": "site::chat-model",
+  "outreach": ["site::background-model"],
+  "draft": ["site::chat-model"],
+  "mood": ["site::background-model"],
+  "summary_targets": [],
+  "ccr_delivery": false,
+  "include_portrait": false
+}

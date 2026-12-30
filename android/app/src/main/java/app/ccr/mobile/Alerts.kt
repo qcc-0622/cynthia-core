@@ -15,6 +15,8 @@ import kotlinx.coroutines.*
 
 /** Only a sequence watermark and an opt-in generation live alongside the device binding. */
 object Alerts {
+    @Volatile var chatVisible = false
+    fun cursor(ctx: Context) = prefs(ctx).getLong("seen",0)
     const val OPEN = "app.ccr.mobile.OPEN_CHAT"
     private const val ID = 502
     private const val CHANNEL = "contact"
@@ -36,6 +38,7 @@ object Alerts {
         prefs(ctx).edit().putString("alerts",UUID.randomUUID().toString()).putLong("seen",baseline).apply()
     }
     @Synchronized fun disable(ctx: Context) {
+        ctx.stopService(Intent(ctx,LiveAlerts::class.java))
         prefs(ctx).edit().remove("alerts").remove("seen").apply()
         ctx.getSystemService(JobScheduler::class.java).cancel(ID)
         ctx.getSystemService(NotificationManager::class.java).cancel(ID)
@@ -47,6 +50,7 @@ object Alerts {
     }
     @Synchronized fun post(ctx: Context, expected: String, seq: Long): Boolean {
         if (expected != generation(ctx) || seq <= prefs(ctx).getLong("seen",0) || !allowed(ctx)) return false
+        if (chatVisible) return false
         if (Build.VERSION.SDK_INT >= 33 &&
             ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return false
         val intent = Intent(ctx,MainActivity::class.java).setAction(OPEN)
@@ -131,5 +135,74 @@ class AlertJob : JobService() {
         else start()
     }
     Txt(if (enabled && !Alerts.allowed(ctx)) "系统已关闭通知，请在系统设置中恢复。"
-        else "仅提醒发给 CCR 的新来信，隐藏正文。约每 15 分钟检查一次，省电模式下可能延迟。",13,Muted)
+        else "仅提醒发给 CCR 的主动来信，隐藏正文。默认约每 15 分钟检查一次，省电时可能延迟。",13,Muted)
+    if (enabled) {
+        Toggle("实时接收",LiveAlerts.running) { start ->
+            val intent=Intent(ctx,LiveAlerts::class.java)
+            if (start) {
+                try { ctx.startForegroundService(intent) }
+                catch (_: Exception) { s.tell("无法启动，请允许后台运行") }
+            } else ctx.stopService(intent)
+        }
+        Txt("开启后保留常驻通知，可能增加耗电。重启或系统停止服务后回到定时检查。",13,Muted)
+    }
+}
+
+/** Explicit foreground messaging session. The wait endpoint never returns conversation text. */
+class LiveAlerts : Service() {
+    companion object {
+        var running by mutableStateOf(false)
+            private set
+    }
+    private var job: Job? = null
+    override fun onBind(intent: Intent?) = null
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val channel="live"
+        val manager=getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(NotificationChannel(channel,"实时接收",NotificationManager.IMPORTANCE_LOW))
+        val stop=PendingIntent.getService(this,0,Intent(this,LiveAlerts::class.java).setAction("stop"),PendingIntent.FLAG_IMMUTABLE)
+        val notice=Notification.Builder(this,channel).setSmallIcon(R.drawable.cameo_mark)
+            .setOngoing(true).setContentTitle("正在接收主动来信").setOnlyAlertOnce(true)
+            .addAction(Notification.Action.Builder(null,"停止实时接收",stop).build()).build()
+        startForeground(503,notice)
+        val key=Alerts.generation(this)
+        if (intent?.action=="stop" || key==null || !Alerts.allowed(this)) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        if (job?.isActive == true) return START_NOT_STICKY
+        running=true
+        job=CoroutineScope(Dispatchers.Main).launch {
+            try {
+                val gate=withContext(Dispatchers.IO) { Vault(applicationContext).read() } ?: return@launch
+                var retry=1500L
+                while (isActive && Alerts.generation(applicationContext)==key && Alerts.allowed(applicationContext)) {
+                    if (Alerts.chatVisible) { delay(1500); continue }
+                    try {
+                        val cursor=Alerts.cursor(applicationContext)
+                        val result=gate.call("life/alerts?after=$cursor&wait=18")
+                        if (!result.yes("wait_supported")) break
+                        val seq=result.obj("latest").long("seq")
+                        if (seq>cursor) Alerts.post(applicationContext,key,seq)
+                        retry=1500L
+                        delay(300)
+                    } catch (e: Exception) {
+                        ensureActive()
+                        if (e is Status && e.code in listOf(401,403,404,422)) break
+                        delay(retry)
+                        retry=(retry*2).coerceAtMost(60000)
+                    }
+                }
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { /* credential unavailable, periodic job remains */ }
+            finally { if (isActive) stopSelf() }
+        }
+        return START_NOT_STICKY
+    }
+    override fun onDestroy() {
+        job?.cancel()
+        running=false
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        super.onDestroy()
+    }
 }

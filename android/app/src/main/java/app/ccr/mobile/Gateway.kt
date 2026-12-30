@@ -7,6 +7,7 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.channels.trySendBlocking
 import kotlinx.serialization.json.*
 import okhttp3.*
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -54,7 +55,8 @@ data class Line(
     val version: Long, val summary: String = "", val time: String = "",
     val replyTo: String = "", val attachment: Obj = empty, val source: String = ""
 ) {
-    val proactive get() = !mine && (source == "initiative:cynthia" || source == "initiative:telegram")
+    val proactive get() = !mine && (source == "initiative:cynthia" || source == "initiative:telegram" ||
+        source == "initiative:qq" || source == "initiative:wechat")
 }
 fun Line.day(zone: ZoneId): LocalDate? {
     if (time.isBlank()) return null
@@ -81,6 +83,36 @@ fun Partial?.appendChunk(data: Obj): Partial? {
         return if (part == 1L) Partial(attempt, 1, data.str("text")) else this
     }
     return if (part == this.part + 1) Partial(attempt, part, text + data.str("text")) else this
+}
+
+/** Sequence numbers are immutable. Avoid sorting the entire scrollback on every update. */
+fun List<Line>.mergeLine(item: Line): List<Line> {
+    if (isEmpty() || last().seq < item.seq) return this + item
+    val i = binarySearchBy(item.seq) { it.seq }
+    if (i>=0 && this[i]==item) return this
+    return toMutableList().apply { if (i>=0) set(i,item) else add(-i-1,item) }
+}
+
+class PreviewBuffer {
+    private val text = StringBuilder()
+    private var attempt = ""
+    private var part = 0L
+    fun reset() { text.clear(); attempt=""; part=0 }
+    fun append(data: Obj): Boolean {
+        val next = data.str("attempt_id")
+        val index = data.long("part")
+        if (next.isBlank()) return false
+        if (attempt!=next) {
+            if (index!=1L) return false
+            reset()
+            attempt=next
+        }
+        if (index!=part+1) return false
+        text.append(data.str("text"))
+        part=index
+        return true
+    }
+    fun snapshot() = Partial(attempt,part,text.toString())
 }
 
 class Gateway(val address: String, private val token: String, transport: OkHttpClient = OkHttpClient()) {
@@ -172,7 +204,7 @@ class Gateway(val address: String, private val token: String, transport: OkHttpC
                                 line.startsWith("event:") -> kind = line.substringAfter(':').trim()
                                 line.startsWith("data:") -> {
                                     val item = Event(kind, line.substringAfter(':').parse())
-                                    if (trySend(item).isFailure) break
+                                    if (trySendBlocking(item).isFailure) break
                                 }
                             }
                         }

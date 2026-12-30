@@ -226,6 +226,7 @@ private val dayLabel = DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日  EEEE",
 @Composable fun Composer(s: CompanionState, keyboard: Boolean) {
     val focus = LocalFocusManager.current
     val controller = LocalSoftwareKeyboardController.current
+    val dictate = rememberDictation(s)
     var active by remember { mutableStateOf(false) }
     val expanded = !s.plus && (active || keyboard || s.composing.isNotEmpty())
     val shape = RoundedCornerShape(if (expanded) 25.dp else 32.dp)
@@ -237,14 +238,14 @@ private val dayLabel = DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日  EEEE",
         }
     }
     val buttons: @Composable () -> Unit = {
-        Glyph(Lucide.Mic, "语音输入") { s.tell("可使用系统键盘的语音输入") }
+        Glyph(Lucide.Mic, "语音输入") { clear(); dictate() }
         val hasText = s.composing.isNotBlank() || s.upload != null
         val busy = s.busy
         Box(Modifier.padding(end=5.dp).size(37.dp).clip(CircleShape).background(Accent)
             .clickable {
                 if (busy) s.stopReply()
                 else if (hasText) { s.plus = false; s.send() }
-                else s.tell("语音通话尚未开放")
+                else { clear(); s.sheet=Sheet.VOICE }
             }, Alignment.Center) {
             Icon(if (busy) Lucide.Square else if (hasText) Lucide.ArrowUp else Lucide.AudioLines,
                 if (busy) "停止回复" else if (hasText) "发送" else "语音",

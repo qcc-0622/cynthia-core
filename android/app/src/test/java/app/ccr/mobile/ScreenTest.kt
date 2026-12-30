@@ -149,6 +149,14 @@ class ScreenTest : ScreenFixture() {
         assertTrue(s.plus)
         capture(view, "ADD")
         s.back()
+        settle()
+        press(view,"通话")
+        assertEquals(Sheet.VOICE,s.sheet)
+        val voice = WindowInspector.getGlobalWindowViews().last { it !== view && it.width > 0 }
+        getNode(voice,"开始对话")
+        capture(voice,"SHEET_VOICE")
+        press(voice,"结束通话")
+        assertNull(s.sheet)
         for (page in Screen.entries.drop(1)) {
             if (page == Screen.DIARY) s.article = "diary/1"
             s.go(page)
@@ -160,6 +168,17 @@ class ScreenTest : ScreenFixture() {
                     getNode(view,"限制后台花费")
                     getNode(view,"上游余额不足时暂停")
                     getNode(view,"保存后台预算")
+                }
+                Screen.HEALTH -> {
+                    press(view,"查看示例")
+                    getNode(view,"6248 步")
+                    getNode(view,"7 小时 32 分")
+                    capture(view,"HEALTH_SAMPLE")
+                    press(view,"放入输入框")
+                    assertEquals(Screen.CHAT,s.page)
+                    assertTrue(s.composing.contains("6248 步"))
+                    assertEquals(9,s.lines.size)
+                    s.composing=""
                 }
                 Screen.STYLE -> {
                     press(view,"手写思考标签")

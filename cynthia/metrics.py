@@ -53,7 +53,7 @@ def latest(db):
     # Find the bubble BEFORE joining the ledger. Never put an earlier bill under
     # a newer answer with unknown provenance (e.g. imported or pre-v9 history).
     last = db.execute("""SELECT turn_id FROM messages WHERE role='assistant' AND deleted=0
-                         AND source NOT IN ('initiative:cynthia','initiative:telegram')
+                         AND source NOT IN ('initiative:cynthia','initiative:telegram','initiative:qq','initiative:wechat')
                          ORDER BY seq DESC LIMIT 1""").fetchone()
     return selected(db, last["turn_id"]) if last else None
 

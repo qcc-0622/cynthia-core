@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import time
 import unittest
 from datetime import datetime
 from tempfile import TemporaryDirectory
@@ -10,6 +11,7 @@ from unittest.mock import patch
 import httpx
 
 from cynthia import delivery
+from cynthia.private import QQ, WeChat
 from cynthia.telegram import Telegram
 from cynthia.api import create_app
 from cynthia.gateway import Gateway
@@ -81,15 +83,49 @@ class OutreachTests(unittest.IsolatedAsyncioTestCase):
         await self.life.scan(self.rt)
         return (await self.client.get("/v1/life/checks")).json()["items"][0]
 
-    async def prepare_delivery(self, channel, handler=None):
-        bot = Telegram("99:fake_credentials", 101, transport=httpx.MockTransport(handler))
-        self.life.routes = {"telegram": bot.route, "cynthia": "owner:device-cynthia"}
+    async def prepare_delivery(self, channel, handler=None, bot=None):
+        bot = bot or Telegram("99:fake_credentials", 101, transport=httpx.MockTransport(handler))
+        self.life.routes = {bot.channel: bot.route, "cynthia": "owner:device-cynthia"}
         self.cfg["outreach"].update(deliver=[channel], draft_model="demo")
         await self.configure()
         self.lab.responses = [{"channel": channel}, "晚上降温了，出门带件外套。"]
         item = await self.scan()
         self.assertEqual(item["delivery"], "sent" if channel == "cynthia" else "queued", item)
         return bot
+
+    async def test_qq_initiative_without_reply_id(self):
+        sent = []
+        def handle(req):
+            if req.url.path.endswith("getAppAccessToken"):
+                return httpx.Response(200,json={"access_token":"fixture","expires_in":3600})
+            sent.append((req.url.path,json.loads(req.content)))
+            return httpx.Response(200,json={"id":"ack"})
+        bot = QQ("app","primary","fake",transport=httpx.MockTransport(handle),allow_initiative=True)
+        await self.check_initiative(bot)
+        self.assertEqual(sent[0][0],"/v2/users/primary/messages")
+        self.assertNotIn("msg_id",sent[0][1])
+
+    async def test_wechat_initiative_requires_context(self):
+        sent = []
+        def handle(req):
+            sent.append(json.loads(req.content)["msg"])
+            return httpx.Response(200,json={"ret":0})
+        bot = WeChat("bot","primary","fake",transport=httpx.MockTransport(handle),allow_initiative=True)
+        bot.connected = True
+        self.assertFalse(bot.available())
+        bot._contexts["1"] = (time.time(),"fixture")
+        await self.check_initiative(bot)
+        self.assertEqual(sent[0]["to_user_id"],"primary")
+        self.assertEqual(sent[0]["context_token"],"fixture")
+
+    async def check_initiative(self, bot):
+        bot.connected = True
+        await self.prepare_delivery(bot.channel,bot=bot)
+        self.assertTrue(await delivery.dispatch(self.rt,bot))
+        self.assertFalse(await delivery.dispatch(self.rt,bot))
+        rows = (await self.client.get("/v1/messages")).json()["messages"]
+        self.assertEqual(rows[-1]["source"],"initiative:"+bot.channel)
+        self.assertIsNone((await self.client.get("/v1/life/alerts")).json()["latest"])
 
     async def test_ccr_delivery_single_bubble_context_and_alert(self):
         previous = self.rt.store.latest_usage()

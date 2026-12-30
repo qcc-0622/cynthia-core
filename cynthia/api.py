@@ -133,7 +133,7 @@ def create_app(db_path: Path, bindings: dict[str, str], *, model: Model | None =
                services: Services | None = None, event_retention: int = 1000,
                life_binding: str | None = None, owner_reads: APIRouter | None = None,
                outreach: Adapters | None = None, enable_ccr_delivery: bool = False,
-               telegram: Telegram | None = None) -> FastAPI:
+               telegram: Telegram | None = None, private_bots=(), health=None) -> FastAPI:
     if model is not None and services is not None:
         raise ValueError("Configure only one inference source")
     tokens = dict(bindings)
@@ -156,10 +156,15 @@ def create_app(db_path: Path, bindings: dict[str, str], *, model: Model | None =
         if "cynthia" not in store.life.adapters.endpoints:
             raise ValueError("CCR delivery requires the bound owner endpoint")
         store.life.routes["cynthia"] = "owner:" + life_binding
-    if telegram is not None:
-        if "telegram" not in store.life.adapters.endpoints:
-            raise ValueError("Telegram requires its own private endpoint")
-        store.life.routes["telegram"] = telegram.route
+    bots = (*private_bots, *((telegram,) if telegram is not None else ()))
+    if len({bot.channel for bot in bots}) != len(bots):
+        raise ValueError("Only one private account per channel")
+    for bot in bots:
+        if (bot.channel not in ("qq","wechat","telegram")
+                or bot.channel not in store.life.adapters.endpoints):
+            raise ValueError("Each bot requires its own private endpoint")
+        if getattr(bot, "allow_initiative", True):
+            store.life.routes[bot.channel] = bot.route
     store.life.draft_models = services.draft_models if services and life_binding else ()
     store.life.review_models = services.outreach_models if services and life_binding else ()
     store.life.models = services.mood_models if services and life_binding else ()
@@ -179,10 +184,10 @@ def create_app(db_path: Path, bindings: dict[str, str], *, model: Model | None =
             await runtime.write(store.initialize, mode="integration" if services else "mock")
             async with asyncio.TaskGroup() as tasks:
                 workers = [tasks.create_task(runtime.run(), name="cynthia-worker")]
-                if telegram is not None:
-                    endpoint = store.life.adapters.endpoints["telegram"]
-                    workers.append(tasks.create_task(telegram.poll(runtime, endpoint.binding), name="bot-receive"))
-                    workers.append(tasks.create_task(delivery.run(runtime,telegram), name="bot-deliver"))
+                for bot in bots:
+                    endpoint = store.life.adapters.endpoints[bot.channel]
+                    workers.append(tasks.create_task(bot.poll(runtime, endpoint.binding), name=bot.channel+"-receive"))
+                    workers.append(tasks.create_task(delivery.run(runtime,bot), name=bot.channel+"-deliver"))
                 if life_binding is not None:
                     changed = app.state.life_changed = asyncio.Event()
                     workers.append(tasks.create_task(store.life.run(runtime, changed), name="life-clock"))
@@ -197,9 +202,10 @@ def create_app(db_path: Path, bindings: dict[str, str], *, model: Model | None =
                 finally:
                     for worker in workers:
                         worker.cancel()
-                    if telegram is not None:
+                    if bots:
                         await asyncio.gather(*workers,return_exceptions=True)
-                        await telegram.transport.aclose()
+                        for bot in bots:
+                            await bot.transport.aclose()
 
     app = FastAPI(title="Cynthia Core · local mock", lifespan=lifespan,
                   docs_url=None, redoc_url=None, openapi_url=None)
@@ -247,7 +253,7 @@ def create_app(db_path: Path, bindings: dict[str, str], *, model: Model | None =
             message = await asyncio.to_thread(Message.model_validate_json, raw)
         except ValueError:
             raise RequestValidationError([]) from None
-        if message.client_message_id.startswith("telegram:"):
+        if message.client_message_id.startswith(("telegram:", "qq:", "wechat:")):
             raise RequestValidationError([])
         receipt, created = await app.state.runtime.submit(
             device, message.client_message_id, message.content, message.reply_to, message.attachment, message.replace
@@ -440,9 +446,31 @@ def create_app(db_path: Path, bindings: dict[str, str], *, model: Model | None =
                     return {"turn_id": turn_id, "text": text}
             return {}
 
+        if health is not None:
+            @app.get("/v1/life/health/huawei")
+            async def health_summary(_=Depends(owner)):
+                try:
+                    async with asyncio.timeout(22):
+                        return await health.read()
+                except Exception:
+                    raise HTTPException(502,"Health data unavailable") from None
+
         @app.get("/v1/life/alerts")
-        def phone_alerts(_=Depends(owner)):
-            return delivery.alerts(store)
+        async def phone_alerts(after: int = Query(0, ge=0, le=MAX_SEQ),
+                               wait: int = Query(0, ge=0, le=20), _=Depends(owner)):
+            if not wait:
+                return await asyncio.to_thread(delivery.alerts, store)
+            runtime = app.state.runtime
+            deadline = asyncio.get_running_loop().time() + wait
+            while True:
+                signal = runtime.changed
+                result = await asyncio.to_thread(delivery.alerts, store)
+                if result["latest"] and result["latest"]["seq"] > after:
+                    return dict(result, wait_supported=True)
+                try:
+                    await asyncio.wait_for(signal.wait(),deadline-asyncio.get_running_loop().time())
+                except TimeoutError:
+                    return {"latest": None, "wait_supported": True}
 
         @app.get("/v1/life/channels")
         def contact_channels(_=Depends(owner)):

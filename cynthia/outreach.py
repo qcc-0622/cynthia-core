@@ -55,7 +55,7 @@ class Endpoint:
 
 class Options(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
-    deliver: list[Literal["cynthia","telegram"]] = Field(default_factory=list, max_length=2)
+    deliver: list[Channel] = Field(default_factory=list, max_length=4)
     channels: list[Channel] = Field(default_factory=list, max_length=4)
     private_channels: list[Channel] = Field(default_factory=lambda: ["cynthia"], max_length=4)
     sources: list[Source] = Field(default_factory=list, max_length=4)

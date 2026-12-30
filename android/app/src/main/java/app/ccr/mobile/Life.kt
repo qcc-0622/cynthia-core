@@ -82,6 +82,7 @@ private fun CompanionState.read(entry: Obj) {
                     Txt("读日记  ›",15,Accent,Modifier.padding(top=15.dp))
                 }
             }
+            Entry("健康与睡眠","本机",Lucide.Heart) { s.go(Screen.HEALTH) }
             Entry(if (s.demo) "今天的足迹" else "最近检查", "全部") { s.go(Screen.LOG) }
             Footsteps(s,checks.take(3))
             Entry("接下来","全部计划") { s.go(Screen.PLANS) }

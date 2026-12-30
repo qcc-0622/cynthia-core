@@ -152,7 +152,7 @@ class Store:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with closing(sqlite3.connect(self.path)) as db, db:
             version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version not in range(17):
+            if version not in range(18):
                 raise RuntimeError(f"Unsupported database version: {version}")
             if mode is not None and version:
                 stored = "mock" if version == 1 else db.execute(
@@ -212,6 +212,8 @@ class Store:
                 db.executescript(controls.SCHEMA)
             if version < 16:
                 db.executescript(delivery.SCHEMA)
+            if version < 17 and db.execute("PRAGMA user_version").fetchone()[0] == 16:
+                db.executescript(delivery.MULTI_SCHEMA)
         with self._transaction(write=True) as db:
             if db.execute("PRAGMA user_version").fetchone()[0] >= 16:
                 delivery.recover(db, self.life.routes)
@@ -249,7 +251,7 @@ class Store:
         db.execute("UPDATE events SET message_id=? WHERE id=?", (message_id, event_id))
 
     def submit(self, binding: str, client_message_id: str, content: str,
-               reply_to: str | None = None, attachment=None, replace=None, telegram=None) -> tuple[dict, bool]:
+               reply_to: str | None = None, attachment=None, replace=None, telegram=None, channel_input=None) -> tuple[dict, bool]:
         with self._transaction(write=True) as db:
             row = db.execute(
                 """SELECT turn_id,content,reply_to FROM messages
@@ -289,6 +291,8 @@ class Store:
                     db.execute("INSERT INTO replacements VALUES (?,?,?)",
                                (turn_id, replace.turn_id, replace.version))
                 self.life.user_arrived(db)
+            if channel_input and not row:
+                db.execute("INSERT INTO channel_inputs VALUES (?,?,?,?)", (turn_id,*channel_input))
             if telegram:
                 route, offset = telegram
                 db.execute("INSERT OR IGNORE INTO telegram_inputs VALUES (?,?)", (turn_id,route))

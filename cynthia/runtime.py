@@ -65,10 +65,10 @@ class Runtime:
         call = partial(operation, *args, **kwargs)
         return await asyncio.get_running_loop().run_in_executor(self.writer, call)
 
-    async def submit(self, device, client_message_id, content, reply_to=None, attachment=None, replace=None, telegram=None):
+    async def submit(self, device, client_message_id, content, reply_to=None, attachment=None, replace=None, telegram=None, channel_input=None):
         """One acceptance point for native and compatible gateway clients."""
         receipt, created = await self.write(
-            self.store.submit, device, client_message_id, content, reply_to, attachment, replace, telegram
+            self.store.submit, device, client_message_id, content, reply_to, attachment, replace, telegram, channel_input
         )
         if created:
             self.notify()

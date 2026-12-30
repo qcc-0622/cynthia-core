@@ -20,6 +20,7 @@ def advance(store, route, offset):
 
 
 class Telegram:
+    channel = "telegram"
     def __init__(self, token, owner_id, *, transport=None):
         if not re.fullmatch(r"[1-9][0-9]{0,19}:[A-Za-z0-9_-]{12,128}",token):
             raise ValueError("Invalid bot credential")
@@ -41,7 +42,7 @@ class Telegram:
             finally:
                 await response.aclose()
 
-    async def send(self, text):
+    async def send(self, text, remote_id=None):
         # One dispatch per reply. Keep the full text in the shared timeline.
         if len(text) > 4096:
             text = text[:4000] + "\n…请在 CCR 查看完整回复。"

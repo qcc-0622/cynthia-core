@@ -1,0 +1,26 @@
+services:
+  companion:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      args:
+        GATEWAY_IMAGE: ${GATEWAY_IMAGE:?Specify a trusted Gateway base image}
+    restart: "no"
+    init: true
+    ports:
+      - "127.0.0.1:${CCR_PORT:-18765}:8765"
+    volumes:
+      - type: bind
+        source: ${CCR_SECRET_DIR:?Provide a private configuration directory}
+        target: /run/ccr
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${CCR_STATE_DIR:?Provide a separate state directory}
+        target: /var/lib/ccr
+        bind:
+          create_host_path: false
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 45s

@@ -14,10 +14,10 @@ enum class Screen(val label: String) {
     CHAT("Cynthia"), TODAY("生活"), JOURNAL("生活"), LOG("生活"), PLANS("生活"),
     SETTINGS("设置"), DIARY("日记"), CACHE("缓存监控"), MOOD("心情详情"),
     CONTACT("主动联系记录"), CHANNELS("联系渠道"), WAKE("主动与唤醒"), MODELS("模型设置"),
-    BUDGET("后台预算"), STYLE("外观与字体"), TOOLS("工具管理"), MEMORY("长期记忆"), CONNECT("网关连接")
+    BUDGET("后台预算"), HEALTH("健康与睡眠"), STYLE("外观与字体"), TOOLS("工具管理"), MEMORY("长期记忆"), CONNECT("网关连接")
 }
 val lifeTabs = listOf(Screen.TODAY, Screen.JOURNAL, Screen.LOG, Screen.PLANS)
-enum class Sheet { MOOD, USAGE, REPLIES, ACTIONS, SEARCH }
+enum class Sheet { MOOD, USAGE, REPLIES, ACTIONS, SEARCH, VOICE }
 data class Pending(val id: String, val body: String, val options: Obj)
 class CompanionState(app: Application) : AndroidViewModel(app) {
     private val vault = Vault(app)
@@ -492,7 +492,7 @@ class CompanionState(app: Application) : AndroidViewModel(app) {
 
     suspend fun file(line: Line) = api?.call("turns/${line.turn}/attachment") ?: demoFiles.getValue(line.turn)
 
-    fun send() {
+    fun send(accepted: (String) -> Unit = {}) {
         if (reading) return
         val text = composing.trim().ifEmpty { if (upload != null) "请看看这份附件。" else "" }
         if (!canAct || text.isEmpty()) return
@@ -528,6 +528,7 @@ class CompanionState(app: Application) : AndroidViewModel(app) {
                     if (file != null) demoFiles[entry.id] = file
                     clearDraft()
                     lines = lines + outgoing(entry.id, entry.id, (lines.lastOrNull()?.seq ?: 0)+1)
+                    accepted(entry.id)
                     delay(550)
                     val reply = when {
                         "花" in text -> "那就放在窗边吧，早上的光正好。"
@@ -537,6 +538,7 @@ class CompanionState(app: Application) : AndroidViewModel(app) {
                     lines = lines + Line("a" + entry.id, entry.id, lines.last().seq+1, false, reply, 1, "这条回复来自本机演示。")
                 } else {
                     val receipt = gate.post(entry.id, text, options)
+                    accepted(receipt.str("turn_id"))
                     if (composing == original) composing = ""
                     clearDraft()
                     if (edit != null) lines = lines.filterNot { it.turn == edit.turn }
@@ -599,47 +601,61 @@ class CompanionState(app: Application) : AndroidViewModel(app) {
                     tell("上次回复未完成")
                 if (retryAnswer?.first != lines.lastOrNull()) retryAnswer = null
                 refreshCompanion()
-                gate.events(page.long("cursor")).collect { event ->
-                    backoff = 1000
-                    val d = event.data
-                    when (event.kind) {
-                        "text.delta" -> {
-                            partial = partial.appendChunk(d)
-                            workingTurn = d.str("turn_id")
-                            workingAttempt = d.str("attempt_id")
+                val stream=PreviewBuffer()
+                var render: Job? = null
+                try {
+                    gate.events(page.long("cursor")).collect { event ->
+                        backoff = 1000
+                        val d = event.data
+                        if (event.kind.startsWith("turn.") || event.kind.startsWith("regeneration.") ||
+                            (event.kind=="message.created" && d.str("role")=="assistant" && !d.line().proactive)) {
+                            render?.cancel()
+                            stream.reset()
                         }
-                        "turn.started", "regeneration.queued" -> {
-                            partial = null
-                            workingTurn = d.str("turn_id")
-                            workingAttempt = d.str("attempt_id")
-                        }
-                        "message.created", "message.updated" -> {
-                            val msg = d.line()
-                            lines = (lines.filterNot { it.id == msg.id } + msg).sortedBy { it.seq }
-                            if (!msg.mine && !msg.proactive) partial = null
-                            invalidateInitiative()
-                            if (msg.proactive || event.kind == "message.updated") refreshCompanion()
-                        }
-                        "message.deleted" -> {
-                            val deleted = d.str("id")
-                            if (quote?.id == deleted) quote=null
-                            if (selected?.id == deleted) { selected=null; if(sheet==Sheet.ACTIONS) sheet=null }
-                            lines = lines.filterNot { it.id == deleted }
-                            invalidateInitiative()
-                            refreshCompanion()
-                        }
-                        else -> if (event.kind.startsWith("turn.") || event.kind.startsWith("regeneration.")) {
-                            if (workingTurn == d.str("turn_id")) {
-                                workingTurn = ""
-                                workingAttempt = ""
-                                partial = null
+                        when (event.kind) {
+                            "text.delta" -> {
+                                if (stream.append(d) && render?.isActive != true) {
+                                    render = scope.launch {
+                                        delay(32)
+                                        partial = stream.snapshot()
+                                    }
+                                }
+                                workingTurn = d.str("turn_id")
+                                workingAttempt = d.str("attempt_id")
                             }
-                            if (event.kind.endsWith("failed") || event.kind.endsWith("interrupted"))
-                                tell("这次回复未完成")
-                            refreshCompanion()
+                            "turn.started", "regeneration.queued" -> {
+                                partial = null
+                                workingTurn = d.str("turn_id")
+                                workingAttempt = d.str("attempt_id")
+                            }
+                            "message.created", "message.updated" -> {
+                                val msg = d.line()
+                                lines = lines.mergeLine(msg)
+                                if (!msg.mine && !msg.proactive) partial = null
+                                invalidateInitiative()
+                                if (msg.proactive || event.kind == "message.updated") refreshCompanion()
+                            }
+                            "message.deleted" -> {
+                                val deleted = d.str("id")
+                                if (quote?.id == deleted) quote=null
+                                if (selected?.id == deleted) { selected=null; if(sheet==Sheet.ACTIONS) sheet=null }
+                                lines = lines.filterNot { it.id == deleted }
+                                invalidateInitiative()
+                                refreshCompanion()
+                            }
+                            else -> if (event.kind.startsWith("turn.") || event.kind.startsWith("regeneration.")) {
+                                if (workingTurn == d.str("turn_id")) {
+                                    workingTurn = ""
+                                    workingAttempt = ""
+                                    partial = null
+                                }
+                                if (event.kind.endsWith("failed") || event.kind.endsWith("interrupted"))
+                                    tell("这次回复未完成")
+                                refreshCompanion()
+                            }
                         }
                     }
-                }
+                } finally { render?.cancel() }
             } catch (e: Exception) {
                 currentCoroutineContext().ensureActive()
                 sync = e.readable()

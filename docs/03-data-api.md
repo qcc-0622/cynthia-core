@@ -347,3 +347,12 @@ deliver 必须同时属于 channels 和服务端 delivery，需要草稿模型�
 - `GET /v1/life/checks` 增加 delivery 和 attempts。未投递为 null。queued 等待、sending 正在发送、sent 已写入 CCR 或平台确认、skipped 已取消、failed 明确失败、unknown 待核对。sent 不代表对方已读。只将未进入投递流程的草稿返回给 `GET /v1/life/initiative`。
 - Telegram 仅处理一小时以内、绑定本人发送到私聊的普通文字，忽略群组、其他账号、命令和媒体。入站游标与消息同事务写入。`telegram:` 为保留的客户端消息编号前缀。只为首次完成的入站回复排队。超过 4096 字的回复发节选，原文留在共享会话。
 - 主动投递有效期五分钟，普通待发回复一小时。每次发送前重新检查目的地和有效性。仅对明确的 429 和 1 到 300 秒内的 retry_after 重试，最多三次尝试。超时、回执不匹配和重启时处于发送中的任务记为 unknown，不自动重发。只有确认的 Telegram 主动消息才同步进共享聊天。
+
+## CCR 0.7 · 私聊、提醒和健康
+
+路径相对于挂载点 `/api/companion`。以下请求均使用主人设备的 Bearer 凭证。其他已绑定设备返回 403。响应禁止缓存。
+
+- `GET /v1/life/alerts?after=41&wait=18` 最多等待 18 秒。wait 允许 0 到 20 的整数秒。正数只返回超过 after 的最新有效 CCR 来信，例如 `{"latest":{"id":"sample","seq":42},"wait_supported":true}`。超时返回 `{"latest":null,"wait_supported":true}`。省略 wait 或设为 0 仍按旧版直接读最新一条，客户端自行比较序号。返回值不含正文。
+- `GET /v1/life/health/huawei` 仅在服务端装载采集器时注册。示例为 `{"as_of":"2026-12-30T12:00:00+08:00","steps":6248,"sleep_minutes":452,"bpm":72,"oxygen":98.0}`。云端步数从北京时间零点开始，其他三项为近 24 小时的睡眠分钟数、平均心率和最新血氧百分数。缺失值为 null。样本只计完整落在时间窗内的区间，重叠步数不合计。采集失败或分页未完成返回 502。令牌和采集器由服务端配置，不接受客户端传入地址。不会自动写入消息或记忆。
+- `GET /v1/life/channels` 的 bound 表示绑定，available 表示当前可供主动决策使用，delivery 表示服务端允许配置主动投递的范围。实际发送还需主人开启并通过发送前复查。QQ 与微信的被动回复不需要主动权限。
+- 数据库 v17 迁移保留原投递记录，按渠道、绑定目标、平台消息号去重。仅接受绑定私聊文本。平台确认后的主动消息来源新增 `initiative:qq` 和 `initiative:wechat`，与其他渠道共享历史，不再触发 CCR 来信提醒。聊天原文可能包含手写标签，其他平台的文字客户端会收到原文。

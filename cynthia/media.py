@@ -77,7 +77,7 @@ def context_blocks(db, turn_id):
     blocks = []
     # The latest assistant-initiated message has no paired user turn in rolling history.
     proactive = db.execute("""SELECT content FROM messages WHERE role='assistant'
-                              AND source IN ('initiative:cynthia','initiative:telegram') AND deleted=0
+                              AND source IN ('initiative:cynthia','initiative:telegram','initiative:qq','initiative:wechat') AND deleted=0
                               AND seq<(SELECT seq FROM messages WHERE turn_id=? AND role='user')
                               AND seq>COALESCE((SELECT MAX(seq) FROM messages WHERE role='user'
                                   AND turn_id<>? AND seq<(SELECT seq FROM messages WHERE turn_id=? AND role='user')),0)

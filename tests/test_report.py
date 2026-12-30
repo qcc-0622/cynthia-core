@@ -98,7 +98,7 @@ class ReportTests(unittest.TestCase):
                               VALUES ('mood',?,'new','empty','mood')""", (tid,))
                 self.assertFalse(db.execute("PRAGMA foreign_key_check").fetchall())
 
-    def test_v9_to_v16_preserves_bill_and_index(self):
+    def test_v9_to_v17_preserves_bill_and_index(self):
         self.reserve("old", "2026-06-13T22:30:00.000Z")
         self.db.settle_usage(self.bill("old"))
         with self.db._transaction(write=True) as db:
@@ -111,6 +111,6 @@ class ReportTests(unittest.TestCase):
         self.db.initialize(mode="integration")
         self.db.initialize(mode="integration")
         with self.db._transaction() as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 16)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 17)
             self.assertIn("usage_created_at", [r["name"] for r in db.execute("PRAGMA index_list(usage)")])
         self.assertEqual(companion_rows(self.db, self.start)[2]["chat"]["CNY"], 1500)

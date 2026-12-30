@@ -140,12 +140,12 @@ val LocalArt = staticCompositionLocalOf<ImageBitmap> { error("No art") }
         Box(Modifier.align(Alignment.CenterEnd)) {
             when {
                 chat -> Pill {
-                    if (!narrow) Glyph(Lucide.Phone, "通话") { s.tell("当前网关仅支持文字对话") }
+                    if (!narrow) Glyph(Lucide.Phone, "通话") { s.sheet=Sheet.VOICE }
                     Glyph(Lucide.EllipsisVertical, "回复选项") { s.openReplies() }
                 }
                 s.page == Screen.SETTINGS -> Pill { Glyph(Lucide.Server, "网关连接") { s.go(Screen.CONNECT) } }
                 s.page == Screen.DIARY -> Pill { Glyph(Lucide.ALargeSmall, "阅读字体") { s.go(Screen.STYLE) } }
-                s.page != Screen.STYLE && s.page != Screen.CONNECT ->
+                s.page !in listOf(Screen.STYLE,Screen.CONNECT,Screen.HEALTH) ->
                     Pill { Glyph(Lucide.RefreshCw, "刷新") { s.loadPage() } }
             }
         }
@@ -178,6 +178,14 @@ val LocalArt = staticCompositionLocalOf<ImageBitmap> { error("No art") }
     val snackbar = remember { SnackbarHostState() }
     val lifecycle = LocalLifecycleOwner.current
     val ctx = androidx.compose.ui.platform.LocalContext.current
+    DisposableEffect(lifecycle,s.page,s.api) {
+        val observer=androidx.lifecycle.LifecycleEventObserver { _,event ->
+            if (event==Lifecycle.Event.ON_RESUME) Alerts.chatVisible = s.page==Screen.CHAT && !s.demo
+            if (event==Lifecycle.Event.ON_PAUSE) Alerts.chatVisible=false
+        }
+        lifecycle.lifecycle.addObserver(observer)
+        onDispose { lifecycle.lifecycle.removeObserver(observer); Alerts.chatVisible=false }
+    }
     val latestSeq = s.lines.lastOrNull()?.seq
     LaunchedEffect(lifecycle, s.api, s.page, latestSeq) {
         if (!s.demo && s.page == Screen.CHAT && latestSeq != null) {
@@ -234,6 +242,7 @@ val LocalArt = staticCompositionLocalOf<ImageBitmap> { error("No art") }
                                     Sheet.USAGE -> UsageSheet(s)
                                     Sheet.REPLIES -> ReplyOptions(s)
                                     Sheet.ACTIONS -> MessageActions(s)
+                                    Sheet.VOICE -> VoiceSheet(s)
                                     Sheet.SEARCH -> SearchMessages(s)
                                 }
                             }

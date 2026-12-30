@@ -30,6 +30,33 @@ PRAGMA user_version=16;
 COMMIT;
 """
 
+MULTI_SCHEMA = """
+BEGIN IMMEDIATE;
+ALTER TABLE deliveries RENAME TO deliveries_v16;
+CREATE TABLE deliveries (
+    id INTEGER PRIMARY KEY,
+    channel TEXT NOT NULL CHECK(channel IN ('cynthia','telegram','qq','wechat')),
+    route TEXT NOT NULL,
+    check_id INTEGER UNIQUE REFERENCES life_checks(id) ON DELETE SET NULL,
+    turn_id TEXT UNIQUE REFERENCES turns(id),
+    kind TEXT NOT NULL CHECK(kind IN ('initiative','reply')),
+    state TEXT NOT NULL CHECK(state IN ('queued','sending','sent','skipped','failed','unknown')),
+    attempts INTEGER NOT NULL DEFAULT 0, due REAL NOT NULL, created REAL NOT NULL,
+    reason TEXT NOT NULL DEFAULT ''
+);
+INSERT INTO deliveries SELECT * FROM deliveries_v16;
+DROP TABLE deliveries_v16;
+CREATE INDEX ready_deliveries ON deliveries(channel,id) WHERE state='queued';
+CREATE TABLE IF NOT EXISTS channel_inputs(
+    turn_id TEXT PRIMARY KEY REFERENCES turns(id),
+    channel TEXT NOT NULL CHECK(channel IN ('qq','wechat')),
+    route TEXT NOT NULL, remote_id TEXT NOT NULL,
+    UNIQUE(channel,route,remote_id)
+);
+PRAGMA user_version=17;
+COMMIT;
+"""
+
 log = logging.getLogger(__name__)
 
 
@@ -46,8 +73,10 @@ def recover(db, routes):
     if approved != cfg.outreach.deliver:
         cfg.outreach.deliver = approved
         db.execute("UPDATE life SET config=?,revision=revision+1", (cfg.model_dump_json(),))
-    if routes.get("telegram") != previous.get("telegram"):
-        db.execute("UPDATE deliveries SET state='skipped',reason='rebound' WHERE state='queued'")
+    for channel in previous.keys() | routes.keys():
+        if routes.get(channel) != previous.get(channel):
+            db.execute("""UPDATE deliveries SET state='skipped',reason='rebound'
+                          WHERE state='queued' AND channel=?""", (channel,))
 
 
 def publish(store, db, channel, body):
@@ -76,6 +105,9 @@ def queue_reply(db, turn_id, now):
     db.execute("""INSERT OR IGNORE INTO deliveries(channel,route,turn_id,kind,state,due,created)
                   SELECT 'telegram',route,turn_id,'reply','queued',?,?
                   FROM telegram_inputs WHERE turn_id=?""", (now,now,turn_id))
+    db.execute("""INSERT OR IGNORE INTO deliveries(channel,route,turn_id,kind,state,due,created)
+                  SELECT channel,route,turn_id,'reply','queued',?,?
+                  FROM channel_inputs WHERE turn_id=?""", (now,now,turn_id))
 
 
 def alerts(store):
@@ -93,12 +125,12 @@ def _contact(db, life, row, now):
     check = db.execute("""SELECT c.settings_revision,d.body,d.expires,r.ordinal
                           FROM life_checks c JOIN contact_reviews r ON r.check_id=c.id
                           JOIN contact_drafts d ON d.check_id=c.id
-                          WHERE c.id=? AND r.action='contact' AND r.channel='telegram'""",
-                       (row["check_id"],)).fetchone()
+                          WHERE c.id=? AND r.action='contact' AND r.channel=?""",
+                       (row["check_id"],row["channel"])).fetchone()
     if (not check or not check["body"] or check["expires"] <= now
             or check["settings_revision"] != settings["revision"] or cfg.paused
             or cfg.quiet(datetime.fromtimestamp(now,TZ))
-            or "telegram" not in cfg.outreach.deliver or "telegram" not in life.adapters.available()
+            or row["channel"] not in cfg.outreach.deliver or row["channel"] not in life.adapters.available()
             or db.execute("SELECT memory_paused FROM deployment").fetchone()[0]
             or db.execute("SELECT MAX(ordinal) FROM turns").fetchone()[0] != check["ordinal"]
             or db.execute("SELECT 1 FROM turns WHERE state IN ('queued','running')").fetchone()):
@@ -106,13 +138,13 @@ def _contact(db, life, row, now):
     return check["body"]
 
 
-def claim(store, route):
+def claim(store, route, channel="telegram"):
     """Re-check consent, target, document validity and quiet hours before each attempt."""
     with store._transaction(write=True) as db:
         now = store.life.clock()
         # A later reply for the same private chat must never overtake a rate-limited one.
-        row = db.execute("""SELECT * FROM deliveries WHERE state='queued'
-                            ORDER BY id LIMIT 1""").fetchone()
+        row = db.execute("""SELECT d.*,c.remote_id FROM deliveries d LEFT JOIN channel_inputs c USING(turn_id)
+                            WHERE state='queued' AND d.channel=? ORDER BY d.id LIMIT 1""", (channel,)).fetchone()
         if not row or row["due"] > now:
             return None
         body = None
@@ -120,7 +152,7 @@ def claim(store, route):
         if row["route"] == route and 0 <= now-row["created"] < (300 if proactive else 3600):
             if proactive:
                 body = _contact(db,store.life,row,now)
-            elif "telegram" in store.life.adapters.available():
+            elif channel in ("qq", "wechat") or channel in store.life.adapters.available():
                 result = db.execute("""SELECT content FROM messages WHERE turn_id=?
                                        AND role='assistant' AND deleted=0 AND version=1""",
                                     (row["turn_id"],)).fetchone()
@@ -144,7 +176,7 @@ def settle(store, item, state, delay=0):
         if state == "rate_limited":
             state = "queued" if row["attempts"] < 3 else "failed"
         if row["kind"] == "initiative" and state == "sent":
-            turn = publish(store, db, "telegram", item["body"])
+            turn = publish(store, db, row["channel"], item["body"])
         if state != "queued" and row["check_id"] is not None:
             db.execute("UPDATE contact_drafts SET body=NULL WHERE check_id=?", (row["check_id"],))
         db.execute("""UPDATE deliveries SET state=?,due=?,turn_id=?,reason=? WHERE id=?""",
@@ -152,13 +184,13 @@ def settle(store, item, state, delay=0):
 
 
 async def dispatch(runtime, bot):
-    item = await runtime.write(claim,runtime.store,bot.route)
+    item = await runtime.write(claim,runtime.store,bot.route,bot.channel)
     if not item:
         return item is not None
     try:
-        state, delay = await bot.send(item["body"])
+        state, delay = await bot.send(item["body"],item["remote_id"])
     except Exception:
-        # A timeout can occur after Telegram has already displayed the message.
+        # A timeout can occur after a platform has already displayed the message.
         state, delay = "unknown", 0
     await runtime.write(settle,runtime.store,item,state,delay)
     runtime.notify()
