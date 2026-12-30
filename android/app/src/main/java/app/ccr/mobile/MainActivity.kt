@@ -9,6 +9,8 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.*
@@ -360,11 +362,36 @@ private fun AnimatedContentTransitionScope<Screen?>.stackMotion(back: Boolean, d
     }
 }
 
+// One quiet notice pill above the input bar. Each notice fades in, stays
+// about 2.5 seconds and fades out; a newer one replaces it.
+@Composable private fun Notice(s: CompanionState, modifier: Modifier) {
+    var text by remember { mutableStateOf("") }
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(s) {
+        s.notices.collectLatest {
+            if (shown) { shown = false; kotlinx.coroutines.delay(150) }
+            text = it
+            shown = true
+            kotlinx.coroutines.delay(2500)
+            shown = false
+        }
+    }
+    val chrome = LocalChrome.current
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val floor = if (s.page.tab() >= 0) chrome.bottom
+        else with(density) { WindowInsets.navigationBars.union(WindowInsets.ime).getBottom(this).toDp() }
+    AnimatedVisibility(shown, modifier.padding(start=24.dp, end=24.dp, bottom=floor + 12.dp),
+        enter=fadeIn(tween(180)), exit=fadeOut(tween(220))) {
+        Txt(text, 14, Ink, Modifier.background(Paper, CircleShape).border(1.dp, Rule, CircleShape)
+            .padding(horizontal=16.dp, vertical=9.dp)
+            .semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite }, lines=3)
+    }
+}
+
 @Composable fun Cynthia(s: CompanionState) {
     val accent = palette[s.tint]
     val colors = lightColorScheme(primary = accent, onPrimary = Color.White, background = Paper,
         surface = Paper, onSurface = Ink, secondaryContainer = androidx.compose.ui.graphics.lerp(Paper, accent, .155f))
-    val snackbar = remember { SnackbarHostState() }
     val lifecycle = LocalLifecycleOwner.current
     val ctx = androidx.compose.ui.platform.LocalContext.current
     DisposableEffect(lifecycle,s.page,s.api) {
@@ -385,7 +412,6 @@ private fun AnimatedContentTransitionScope<Screen?>.stackMotion(back: Boolean, d
         lifecycle.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { s.watch() }
     }
     LaunchedEffect(s.session, s.page, s.article) { if (s.ready) s.loadPage() }
-    LaunchedEffect(s) { s.notices.collectLatest { snackbar.showSnackbar(it) } }
     BackHandler(s.page != Screen.CHAT || s.plus) { s.back() }
     MaterialTheme(colorScheme = colors) {
         CompositionLocalProvider(LocalArt provides ImageBitmap.imageResource(R.drawable.cameos),
@@ -399,8 +425,7 @@ private fun AnimatedContentTransitionScope<Screen?>.stackMotion(back: Boolean, d
                     val keyboard = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
                     Pages(s,keyboard)
                     key(s.workingTurn,s.workingAttempt) { Approval(s) }
-                    SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter)
-                        .padding(bottom=LocalChrome.current.bottom))
+                    Notice(s, Modifier.align(Alignment.BottomCenter))
                     s.sheet?.let {
                         ModalBottomSheet(onDismissRequest = { s.sheet = null }, containerColor = Paper,
                             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded=true)) {
