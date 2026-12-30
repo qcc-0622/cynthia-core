@@ -9,8 +9,8 @@ android {
         applicationId = "app.ccr.mobile"
         minSdk = 26
         targetSdk = 37
-        versionCode = 10
-        versionName = "0.8.2"
+        versionCode = 11
+        versionName = "0.9.0"
     }
     testOptions { unitTests.isIncludeAndroidResources = true }
     // Optional release signing: CI fills these from repository secrets.
