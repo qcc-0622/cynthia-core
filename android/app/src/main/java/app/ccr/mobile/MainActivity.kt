@@ -58,17 +58,47 @@ class MainActivity : ComponentActivity() {
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val bars = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.BLACK)
+        val bars = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
         enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
         setContent { Cynthia(state) }
     }
 }
 
-val Ink = Color(0xff292329)
-val Muted = Color(0xff756674)
-val Paper = Color(0xfffbf8fb)
-val Rule = Color(0xffe7dfe6)
-val palette = listOf(0xffab767a, 0xff936985, 0xff85739c, 0xff6c8372, 0xff987859, 0xff677795).map { Color(it) }
+// Lotus palette: tokens map onto the Material color scheme so light and dark share one set of names.
+val Ink: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.onSurface
+val Muted: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.onSurfaceVariant
+val Paper: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.background
+val Card: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.surface
+val Rule: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.outlineVariant
+val LotusLight = lightColorScheme(
+    primary = Color(0xff975569), onPrimary = Color.White,
+    background = Color(0xffeceef2), onBackground = Color(0xff2b3140),
+    surface = Color(0xfff6f7f9), onSurface = Color(0xff2b3140),
+    surfaceVariant = Color(0xffe3e6ec), onSurfaceVariant = Color(0xff545c6c),
+    secondaryContainer = Color(0xffeddfe6), onSecondaryContainer = Color(0xff2b3140),
+    tertiaryContainer = Color(0xffe7ece9), onTertiaryContainer = Color(0xff2b3140),
+    outline = Color(0xff747c8c), outlineVariant = Color(0xffd4d9e1),
+    error = Color(0xffa04a4e),
+    surfaceContainerLowest = Color(0xfff6f7f9), surfaceContainerLow = Color(0xfff6f7f9),
+    surfaceContainer = Color(0xfff6f7f9), surfaceContainerHigh = Color(0xfff6f7f9),
+    surfaceContainerHighest = Color(0xffe3e6ec),
+)
+val LotusDark = darkColorScheme(
+    primary = Color(0xffdba3b6), onPrimary = Color(0xff2a1c22),
+    background = Color(0xff191c23), onBackground = Color(0xffe4e7ee),
+    surface = Color(0xff242833), onSurface = Color(0xffe4e7ee),
+    surfaceVariant = Color(0xff2e333e), onSurfaceVariant = Color(0xffa2a9b8),
+    secondaryContainer = Color(0xff3a2d36), onSecondaryContainer = Color(0xffe4e7ee),
+    tertiaryContainer = Color(0xff263029), onTertiaryContainer = Color(0xffe4e7ee),
+    outline = Color(0xff7c8596), outlineVariant = Color(0xff333845),
+    error = Color(0xffe8a0a3),
+    surfaceContainerLowest = Color(0xff242833), surfaceContainerLow = Color(0xff242833),
+    surfaceContainer = Color(0xff242833), surfaceContainerHigh = Color(0xff242833),
+    surfaceContainerHighest = Color(0xff2e333e),
+)
+// Bubbles and cards use 8dp; the input bar and icon buttons stay round.
+val LotusShapes = Shapes(extraSmall = RoundedCornerShape(4.dp), small = RoundedCornerShape(8.dp),
+    medium = RoundedCornerShape(8.dp), large = RoundedCornerShape(8.dp), extraLarge = RoundedCornerShape(8.dp))
 val face = FontFamily(Font(R.font.ccr_serif))
 val Accent: Color @Composable get() = MaterialTheme.colorScheme.primary
 val Blush: Color @Composable get() = MaterialTheme.colorScheme.secondaryContainer
@@ -111,8 +141,8 @@ val LocalChrome = staticCompositionLocalOf { Chrome() }
     }
 }
 @Composable fun Pill(click: (() -> Unit)? = null, body: @Composable RowScope.() -> Unit) {
-    Row(Modifier.shadow(7.dp, CircleShape, spotColor = Accent.copy(alpha=.42f), ambientColor = Accent.copy(alpha=.24f))
-        .background(Color.White.copy(alpha=.93f), CircleShape).clip(CircleShape)
+    // Opaque so messages scrolling underneath never show through; a hairline replaces the tinted glow.
+    Row(Modifier.background(Card, CircleShape).border(1.dp, Rule, CircleShape).clip(CircleShape)
         .then(if (click != null) Modifier.clickable(onClick = click) else Modifier)
         .heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center, content = body)
@@ -213,17 +243,18 @@ private fun Screen.tab() = when (this) {
         drawRoundRect(color,Offset(left,(size.height-h)/2f),Size(slot-2*gap+stretch,h),
             CornerRadius(h/2f),blendMode=blend)
     }
+    val ink = Ink
+    val card = Card
     Box(Modifier.fillMaxWidth().padding(top=2.dp,bottom=4.dp), contentAlignment=Alignment.Center) {
         Row(Modifier.width(232.dp).height(52.dp)
-            .shadow(8.dp,CircleShape,spotColor=Ink.copy(alpha=.36f))
-            .background(Color.White,CircleShape).border(.6.dp,Rule,CircleShape)
+            .background(card,CircleShape).border(1.dp,Rule,CircleShape)
             .padding(horizontal=8.dp)
-            .drawBehind { capsule(Ink,BlendMode.SrcOver) }
+            .drawBehind { capsule(ink,BlendMode.SrcOver) }
             // Only the parts of each icon under the moving capsule turn white.
             .graphicsLayer { compositingStrategy=CompositingStrategy.Offscreen }
             .drawWithContent {
                 drawContent()
-                capsule(Color.White,BlendMode.SrcAtop)
+                capsule(card,BlendMode.SrcAtop)
             }) {
             items.forEachIndexed { i, (screen, icon) ->
                 val selected = i == index
@@ -382,16 +413,14 @@ private fun AnimatedContentTransitionScope<Screen?>.stackMotion(back: Boolean, d
         else with(density) { WindowInsets.navigationBars.union(WindowInsets.ime).getBottom(this).toDp() }
     AnimatedVisibility(shown, modifier.padding(start=24.dp, end=24.dp, bottom=floor + 12.dp),
         enter=fadeIn(tween(180)), exit=fadeOut(tween(220))) {
-        Txt(text, 14, Ink, Modifier.background(Paper, CircleShape).border(1.dp, Rule, CircleShape)
+        Txt(text, 14, Ink, Modifier.background(Card, CircleShape).border(1.dp, Rule, CircleShape)
             .padding(horizontal=16.dp, vertical=9.dp)
             .semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite }, lines=3)
     }
 }
 
 @Composable fun Cynthia(s: CompanionState) {
-    val accent = palette[s.tint]
-    val colors = lightColorScheme(primary = accent, onPrimary = Color.White, background = Paper,
-        surface = Paper, onSurface = Ink, secondaryContainer = androidx.compose.ui.graphics.lerp(Paper, accent, .155f))
+    val colors = if (androidx.compose.foundation.isSystemInDarkTheme()) LotusDark else LotusLight
     val lifecycle = LocalLifecycleOwner.current
     val ctx = androidx.compose.ui.platform.LocalContext.current
     DisposableEffect(lifecycle,s.page,s.api) {
@@ -413,7 +442,7 @@ private fun AnimatedContentTransitionScope<Screen?>.stackMotion(back: Boolean, d
     }
     LaunchedEffect(s.session, s.page, s.article) { if (s.ready) s.loadPage() }
     BackHandler(s.page != Screen.CHAT || s.plus) { s.back() }
-    MaterialTheme(colorScheme = colors) {
+    MaterialTheme(colorScheme = colors, shapes = LotusShapes) {
         CompositionLocalProvider(LocalArt provides ImageBitmap.imageResource(R.drawable.cameos),
             LocalChrome provides remember { Chrome() },
             LocalIndication provides SoftPress,
@@ -428,6 +457,7 @@ private fun AnimatedContentTransitionScope<Screen?>.stackMotion(back: Boolean, d
                     Notice(s, Modifier.align(Alignment.BottomCenter))
                     s.sheet?.let {
                         ModalBottomSheet(onDismissRequest = { s.sheet = null }, containerColor = Paper,
+                            shape = RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp),
                             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded=true)) {
                             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
                                 .padding(horizontal=22.dp).padding(bottom=15.dp)) {

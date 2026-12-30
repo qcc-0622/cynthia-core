@@ -69,7 +69,7 @@ private fun CompanionState.read(entry: Obj) {
     when (page) {
         Screen.TODAY -> {
             val item = entries.firstOrNull()
-            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
                 .background(Blush.copy(alpha=.54f)).clickable {
                     if (item != null) s.read(item) else s.go(Screen.JOURNAL)
                 }) {
@@ -145,7 +145,7 @@ private fun CompanionState.read(entry: Obj) {
                 val active = item.str("state") in setOf("pending","claimed")
                 if (active) {
                     Column(Modifier.fillMaxWidth().padding(vertical=14.dp).background(Blush.copy(alpha=.55f),
-                        RoundedCornerShape(12.dp)).padding(16.dp)) {
+                        RoundedCornerShape(8.dp)).padding(16.dp)) {
                         Txt(item.whenText("due")+"   ·   仅一次",17)
                         Txt(item.str("task").readableWord(),20,modifier=Modifier.padding(vertical=10.dp))
                         TextButton(onClick={confirmation=item.long("id")}) { Text("取消计划") }
@@ -166,7 +166,7 @@ private fun CompanionState.read(entry: Obj) {
             if (drafts.isEmpty()) Problem(s,"life/initiative","当前没有有效草稿")
             drafts.forEach {
                 Column(Modifier.fillMaxWidth().padding(bottom=8.dp).background(Blush.copy(alpha=.5f),
-                    RoundedCornerShape(12.dp)).padding(18.dp)) {
+                    RoundedCornerShape(8.dp)).padding(18.dp)) {
                     InfoLine(channel(it.str("channel")),"未发送")
                     Txt(it.str("body"),17,modifier=Modifier.padding(vertical=12.dp))
                     Txt(if (s.demo) "草稿保留 24 小时" else "失效时间  "+it.whenText("expires"),13,Muted)

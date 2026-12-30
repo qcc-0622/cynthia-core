@@ -125,7 +125,7 @@ private fun readBounded(input: java.io.InputStream, limit: Int): ByteArray {
     val hints = listOfNotNull(s.quote?.let { "引用  "+it.present(s.thoughtTag).preview }, s.replacement?.let { "编辑最新消息 · 发送后替换原问答" },
         s.upload?.let { "附件  "+it.str("name") }, if(s.reading) "正在读取…" else null)
     if (hints.isNotEmpty()) Row(Modifier.padding(horizontal=12.dp).fillMaxWidth()
-        .background(Paper,RoundedCornerShape(8.dp)).padding(start=10.dp),verticalAlignment=Alignment.CenterVertically) {
+        .background(Card,RoundedCornerShape(8.dp)).border(1.dp,Rule,RoundedCornerShape(8.dp)).padding(start=10.dp),verticalAlignment=Alignment.CenterVertically) {
         s.upload?.takeIf { it.str("mime") == "image/jpeg" }?.let {
             PhotoThumbnail(s,draft=it)
             Spacer(Modifier.width(10.dp))

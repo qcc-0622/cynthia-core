@@ -25,7 +25,7 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.*
 
 private const val PHOTO_MS = 350
-private const val CORNER_PX = 16f
+private const val CORNER_DP = 8f
 private data class Photo(val bytes: ByteArray, val preview: ImageBitmap)
 
 private fun decode(bytes: ByteArray, thumbnail: Boolean): ImageBitmap {
@@ -68,7 +68,7 @@ private fun decode(bytes: ByteArray, thumbnail: Boolean): ImageBitmap {
         draft != null -> Modifier.size(60.dp)
         inSheet -> Modifier.width(232.dp).height(228.dp)
         else -> Modifier.width(158.dp).height(142.dp)
-    }.clip(RoundedCornerShape(CORNER_PX))
+    }.clip(RoundedCornerShape(CORNER_DP.dp))
     if (loaded == null || preview == null) {
         Box(modifier.background(Rule).then(if (failed) Modifier.clickable { retry++ } else Modifier),
             contentAlignment=Alignment.Center) {
@@ -124,7 +124,7 @@ private fun decode(bytes: ByteArray, thumbnail: Boolean): ImageBitmap {
                         val item = measurable.measure(Constraints.fixed(
                             bounds.width.roundToInt().coerceAtLeast(1), bounds.height.roundToInt().coerceAtLeast(1)))
                         layout(item.width,item.height) { item.place(0,0) }
-                    }.clip(RoundedCornerShape(CORNER_PX*(1f-t))),
+                    }.clip(RoundedCornerShape((CORNER_DP*(1f-t)).dp)),
                     contentScale=ContentScale.Crop)
                 Row(Modifier.fillMaxWidth().safeDrawingPadding().padding(12.dp)
                     .graphicsLayer { alpha=((zoom.value-.65f)/.35f).coerceIn(0f,1f) },

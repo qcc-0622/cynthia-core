@@ -17,6 +17,8 @@ import androidx.compose.ui.unit.*
 import com.composables.icons.lucide.*
 import kotlinx.serialization.json.*
 
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.text.KeyboardOptions
@@ -50,7 +52,11 @@ import androidx.compose.foundation.text.KeyboardOptions
 @Composable fun Toggle(name: String, enabled: Boolean, canEdit: Boolean = true, set: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min=51.dp),verticalAlignment=Alignment.CenterVertically) {
         Txt(name, modifier=Modifier.weight(1f))
-        Switch(checked=enabled,onCheckedChange=set,enabled=canEdit,modifier=Modifier.scale(.84f))
+        // Off state: track drawn on the surface with the 2dp outline border, so it reads as a control.
+        Switch(checked=enabled,onCheckedChange=set,enabled=canEdit,modifier=Modifier.scale(.84f)
+            .semantics { contentDescription = name },
+            colors=SwitchDefaults.colors(uncheckedTrackColor=Card,uncheckedBorderColor=MaterialTheme.colorScheme.outline,
+                uncheckedThumbColor=MaterialTheme.colorScheme.outline))
     }
     DividerLine()
 }
@@ -122,7 +128,7 @@ import androidx.compose.foundation.text.KeyboardOptions
             if (s.demo) {
                 Heading("最近一次召回")
                 Txt("“她说过，白色洋桔梗开起来，像皱巴巴的信纸。”",17,modifier=Modifier
-                    .background(Blush,RoundedCornerShape(12.dp)).padding(20.dp))
+                    .background(Blush,RoundedCornerShape(8.dp)).padding(20.dp))
                 Entry("查看关联对话", icon=Lucide.MessageCircle) {s.go(Screen.CHAT)}
             }
             val state = s.data("memory")
@@ -140,20 +146,11 @@ import androidx.compose.foundation.text.KeyboardOptions
 
 @Composable private fun Appearance(s: CompanionState) {
     Column(Modifier.fillMaxWidth().padding(vertical=10.dp).background(Blush.copy(alpha=.45f),
-        RoundedCornerShape(14.dp)).padding(14.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+        RoundedCornerShape(8.dp)).padding(14.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
         Bubble(s,Line("u","",1,true,"我到家啦。",1),false) {}
         Bubble(s,Line("a","",2,false,"面试还顺利吗？",1),false) {}
     }
     ThoughtPreferences(s)
-    Entry("主题色",listOf("藕粉","烟灰粉紫","雾紫","鼠尾草","燕麦","蓝灰")[s.tint])
-    Row(Modifier.fillMaxWidth().padding(vertical=12.dp),horizontalArrangement=Arrangement.SpaceBetween) {
-        palette.forEachIndexed { i,c ->
-            Box(Modifier.size(39.dp).clip(CircleShape).background(c.copy(alpha=if (i==s.tint) .85f else .42f))
-                .clickable {s.tint=i; s.save("tint",i)},Alignment.Center) {
-                if (i==s.tint) Icon(Lucide.Check, "选中",tint=Color.White)
-            }
-        }
-    }
     Toggle("宋体正文",s.serif) {s.serif=it;s.save("serif",if(it)1 else 0)}
     InfoLine("字号","${s.size} sp")
     Slider(s.size.toFloat(),{ s.size=kotlin.math.round(it).toInt() },valueRange=14f..23f,

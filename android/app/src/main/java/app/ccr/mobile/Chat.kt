@@ -105,7 +105,7 @@ import java.util.Locale
                             else -> ""
                         }
                         Txt("↑ ${last.count("input")}    ↓ ${last.count("output")}    命中 ${last.pct("cache_ratio")}$alert  ›",
-                            13, if (alert.isBlank()) Muted else Color(0xffa04a4e),
+                            13, if (alert.isBlank()) Muted else MaterialTheme.colorScheme.error,
                             Modifier.padding(start=(s.avatars + 7).dp).clickable { s.sheet = Sheet.USAGE }
                                 .padding(vertical=5.dp))
                     }
@@ -118,7 +118,7 @@ import java.util.Locale
         }
         if (!nearBottom) {
             Surface(Modifier.align(Alignment.BottomCenter).padding(bottom = chrome.bottom + 6.dp), shape=CircleShape,
-                color=Color.White, shadowElevation=4.dp) {
+                color=Card, border=BorderStroke(1.dp, Rule)) {
                 Glyph(Lucide.ArrowDown, "回到最新") { scope.launch { state.animateScrollToItem(0) } }
             }
         }
@@ -128,7 +128,7 @@ import java.util.Locale
 @Composable fun SyncNotice(s: CompanionState) {
     if (s.sync.isBlank()) return
     Box(Modifier.fillMaxWidth(), Alignment.Center) {
-        Txt(s.sync + " · 点此重连", 13, Accent, Modifier.background(Paper, CircleShape)
+        Txt(s.sync + " · 点此重连", 13, Accent, Modifier.background(Card, CircleShape)
             .clickable { s.reconnect++ }.padding(horizontal=12.dp, vertical=6.dp))
     }
 }
@@ -142,7 +142,8 @@ import java.util.Locale
             enter=expandVertically(tween(240),expandFrom=Alignment.Top)+fadeIn(tween(160)),
             exit=shrinkVertically(tween(180),shrinkTowards=Alignment.Top)+fadeOut(tween(120))) {
             // The menu floats over messages, so it needs its own opaque card.
-            Box(Modifier.padding(horizontal=12.dp).background(Paper, RoundedCornerShape(8.dp))) {
+            Box(Modifier.padding(horizontal=12.dp).background(Card, RoundedCornerShape(8.dp))
+                .border(1.dp, Rule, RoundedCornerShape(8.dp))) {
                 QuickActions(s,pick)
             }
         }
@@ -163,7 +164,7 @@ import java.util.Locale
                         focus.clearFocus()
                         if (route != null) s.go(route) else { s.plus=false; pick(label) }
                     }, horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box(Modifier.size(48.dp).background(Blush, RoundedCornerShape(15.dp)), Alignment.Center) {
+                        Box(Modifier.size(48.dp).background(Blush, RoundedCornerShape(8.dp)), Alignment.Center) {
                             Icon(icon, label, Modifier.size(21.dp))
                         }
                         Txt(label, 14, modifier=Modifier.padding(top=4.dp))
@@ -221,8 +222,8 @@ private val dayLabel = DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日  EEEE",
         Column(Modifier.weight(1f, fill=false).padding(start=if (mine) 30.dp else 0.dp,
             end=if (mine || hasHeart || hasSummary) 0.dp else 30.dp)) {
             Row(verticalAlignment=Alignment.Bottom) {
-                val decorated = Modifier.clip(shape).background(if (mine) Blush else Color.White.copy(alpha=.72f))
-                    .then(if (!mine) Modifier.border(.75.dp, Accent.copy(alpha=.35f), shape) else Modifier)
+                val decorated = Modifier.clip(shape).background(if (mine) Blush else Card)
+                    .then(if (!mine) Modifier.border(1.dp, Rule, shape) else Modifier)
                 Column(Modifier.weight(1f,fill=false).then(decorated).combinedClickable(
                         onClickLabel=when {
                             hasSummary -> "切换摘要"
@@ -296,11 +297,11 @@ private val dayLabel = DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日  EEEE",
             }, Alignment.Center) {
             Icon(if (busy) Lucide.Square else if (hasText) Lucide.ArrowUp else Lucide.AudioLines,
                 if (busy) "停止回复" else if (hasText) "发送" else "语音",
-                Modifier.size(20.dp), tint=Color.White)
+                Modifier.size(20.dp), tint=MaterialTheme.colorScheme.onPrimary)
         }
     }
     Surface(Modifier.padding(horizontal=12.dp, vertical=6.dp).fillMaxWidth(), shape=shape,
-        shadowElevation=6.dp, color=Color.White, border=BorderStroke(.7.dp, Rule)) {
+        color=Card, border=BorderStroke(1.dp, Rule)) {
         Column(Modifier.animateContentSize(tween(220, easing=FastOutSlowInEasing)).padding(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (!expanded) add()
