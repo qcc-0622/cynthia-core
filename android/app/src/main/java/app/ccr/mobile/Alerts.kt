@@ -112,7 +112,7 @@ class AlertJob : JobService() {
     val scope = rememberCoroutineScope()
     fun start() {
         if (s.api !== gate || loading) return
-        if (!Alerts.allowed(ctx)) return s.tell("请先在系统设置中允许 CCR 通知")
+        if (!Alerts.allowed(ctx)) return s.tell("请先在系统设置中允许 Lune 通知")
         loading = true
         scope.launch {
             try {
@@ -135,7 +135,7 @@ class AlertJob : JobService() {
         else start()
     }
     Txt(if (enabled && !Alerts.allowed(ctx)) "系统已关闭通知，请在系统设置中恢复。"
-        else "仅提醒发给 CCR 的主动来信，隐藏正文。默认约每 15 分钟检查一次，省电时可能延迟。",13,Muted)
+        else "仅提醒发给 Lune 的主动来信，隐藏正文。默认约每 15 分钟检查一次，省电时可能延迟。",13,Muted)
     if (enabled) {
         Toggle("实时接收",LiveAlerts.running) { start ->
             val intent=Intent(ctx,LiveAlerts::class.java)

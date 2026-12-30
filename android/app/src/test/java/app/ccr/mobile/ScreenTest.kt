@@ -114,6 +114,9 @@ class ScreenTest : ScreenFixture() {
         }
         settle()
         assertTrue(s.ready && s.demo)
+        assertEquals("Lune", activity.applicationInfo.loadLabel(activity.packageManager).toString())
+        assertEquals("app.ccr.mobile",activity.packageName)
+        assertEquals("Lune", channel("cynthia"))
         assertEquals("m9", s.latest?.str("message_id"))
         capture(view, "CHAT")
         val before = getNode(view,"已经插好").boundsInRoot.top

@@ -94,7 +94,7 @@ import androidx.compose.foundation.text.KeyboardOptions
             Heading("偏好设置")
             Entry("外观与字体","${s.size} sp",Lucide.ALargeSmall) {s.go(Screen.STYLE)}
             NotificationSettings(s)
-            Txt("CCR  0.7",13,Muted,Modifier.padding(vertical=17.dp))
+            Txt("Lune  ${BuildConfig.VERSION_NAME}",13,Muted,Modifier.padding(vertical=17.dp))
         }
         Screen.HEALTH -> HealthPage(s)
         Screen.STYLE -> Appearance(s)
@@ -214,7 +214,7 @@ import androidx.compose.foundation.text.KeyboardOptions
     OutlinedTextField(token,{token=it;result=""},Modifier.fillMaxWidth(),label={Text("设备凭证")},
         singleLine=true,visualTransformation=PasswordVisualTransformation(),
         keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password),enabled=!s.connecting)
-    Txt("请使用专为 CCR 签发的设备凭证。凭证在本机加密保存，聊天记录不写入本机数据库。",14,Muted,
+    Txt("请使用专为 Lune 签发的设备凭证。凭证在本机加密保存，聊天记录不写入本机数据库。",14,Muted,
         Modifier.padding(vertical=14.dp))
     val ok = address.isNotBlank() && token.isNotBlank() && !s.connecting && !s.sending
     OutlinedButton(onClick={s.connect(address,token,false) {result=it}},Modifier.fillMaxWidth(),enabled=ok) {Text("测试连接")}

@@ -38,7 +38,7 @@ private val words = mapOf(
     "awaiting_contact" to "等待新消息", "proposed" to "已提出建议"
 )
 fun String.readableWord() = words[this] ?: this
-fun channel(id: String) = mapOf("cynthia" to "Cynthia", "telegram" to "Telegram", "qq" to "QQ", "wechat" to "微信")[id] ?: id
+fun channel(id: String) = mapOf("cynthia" to "Lune", "telegram" to "Telegram", "qq" to "QQ", "wechat" to "微信")[id] ?: id
 
 @Composable fun LifeTabs(s: CompanionState) {
     val date = if (s.demo) LocalDate.of(2026,6,14) else LocalDate.now(beijing)

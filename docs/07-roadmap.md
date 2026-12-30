@@ -239,3 +239,9 @@ Core v7 完整测试连续两次各 118 项通过，格式检查 2 项通过。�
 - P7 Android 0.7.0，版本号 7。Debug、R8 Preview 和 16 项单元及原生界面测试通过。独立客户端回环测试 1 项通过。Lint 0 错误、18 警告。验证签名与 0.6 一致，压缩包无错误。检查两万条消息合并、一万次增量去重、折叠段落不朗读、健康示例只写草稿、通话界面和主动提醒。前台通知与 18 秒长轮询可选。
 - P8 通过模拟 QQ C2C 和微信 iLink 传输测试，验证私聊绑定、群聊忽略、重复消息去重、回执、主动许可与微信上下文过期。模拟健康样本和主人权限。真实平台接入、手机后台存活、语音识别和合成、健康权限、华为采集器均待验收。语音为逐轮对话。华为云还没有登录或自动续期。
 - `python -B -m unittest discover -v` 共 212 项通过。临时网关副本 check_formats 2 项、check_embedded 1 项、check_gateway_mcp 13 项通过。check_connected 使用本地 Qwen、临时 Ombre 和合成人设，加 `--launcher --scenario packing --require-ccr` 通过同进程聊天、召回、主动决策、草稿和临时 CCR 投递。Compose 配置解析通过，未构建服务器镜像、未部署、未迁移个人数据。
+
+## 2026-12-30 · Lune 0.7.1
+
+- Android 名称和渠道显示改为 Lune，保留角色名 Cynthia。R8 Preview 构建和 16 项 Android 测试通过。使用 apksigner 与 aapt2 确认 0.7.0 和 0.7.1 的应用 ID、证书和权限列表相同，版本号从 7 升到 8。未进行真机覆盖安装。
+- 并行构建时 Python 全量测试 212 项中 211 项通过，test_timeout_never_retries_and_does_not_break_chat 在模拟的 100 ms 超时内只记录到一次调用。构建结束后保持同样的测试和超时值，单测连续三次及整个 test_affect 的 13 项复测通过。未改后端或放宽测试要求。
+- 另行执行 android/check_loopback.py，通过 Lune Android 与临时 Core 的回环集成测试。
