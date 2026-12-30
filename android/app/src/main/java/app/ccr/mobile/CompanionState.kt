@@ -39,7 +39,7 @@ class CompanionState(app: Application) : AndroidViewModel(app) {
     var compact by mutableStateOf(pref("compact", 1) == 1)
     var avatars by mutableIntStateOf(pref("avatars", 32))
     var displayUsage by mutableStateOf(pref("usage", 1) == 1)
-    var serif by mutableStateOf(pref("serif", 1) == 1)
+    var serif by mutableStateOf(pref("serif", 0) == 1)
     var low by mutableIntStateOf(pref("low", 30000))
     var high by mutableIntStateOf(pref("high", 34000))
     val notices = MutableSharedFlow<String>(extraBufferCapacity = 8)

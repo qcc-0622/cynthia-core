@@ -99,7 +99,26 @@ val LotusDark = darkColorScheme(
 // Bubbles and cards use 8dp; the input bar and icon buttons stay round.
 val LotusShapes = Shapes(extraSmall = RoundedCornerShape(4.dp), small = RoundedCornerShape(8.dp),
     medium = RoundedCornerShape(8.dp), large = RoundedCornerShape(8.dp), extraLarge = RoundedCornerShape(8.dp))
+// Titles keep the bundled serif. Body and bubbles use the system CJK sans
+// (Noto Sans CJK on AOSP, the vendor font on vivo), which adds nothing to the APK.
 val face = FontFamily(Font(R.font.ccr_serif))
+val bodyFace = FontFamily.SansSerif
+private fun Typography.withFamily(family: FontFamily) = Typography(
+    displayLarge = displayLarge.copy(fontFamily=family),
+    displayMedium = displayMedium.copy(fontFamily=family),
+    displaySmall = displaySmall.copy(fontFamily=family),
+    headlineLarge = headlineLarge.copy(fontFamily=family),
+    headlineMedium = headlineMedium.copy(fontFamily=family),
+    headlineSmall = headlineSmall.copy(fontFamily=family),
+    titleLarge = titleLarge.copy(fontFamily=family),
+    titleMedium = titleMedium.copy(fontFamily=family),
+    titleSmall = titleSmall.copy(fontFamily=family),
+    bodyLarge = bodyLarge.copy(fontFamily=family),
+    bodyMedium = bodyMedium.copy(fontFamily=family),
+    bodySmall = bodySmall.copy(fontFamily=family),
+    labelLarge = labelLarge.copy(fontFamily=family),
+    labelMedium = labelMedium.copy(fontFamily=family),
+    labelSmall = labelSmall.copy(fontFamily=family))
 val Accent: Color @Composable get() = MaterialTheme.colorScheme.primary
 val Blush: Color @Composable get() = MaterialTheme.colorScheme.secondaryContainer
 val LocalArt = staticCompositionLocalOf<ImageBitmap> { error("No art") }
@@ -130,8 +149,9 @@ val LocalChrome = staticCompositionLocalOf { Chrome() }
 
 @Composable fun Txt(text: String, sp: Int = 16, color: Color = Ink,
                     modifier: Modifier = Modifier, strong: Boolean = false,
-                    lines: Int = Int.MAX_VALUE, italic: Boolean = false) {
+                    lines: Int = Int.MAX_VALUE, italic: Boolean = false, family: FontFamily? = null) {
     Text(text, modifier, color, fontSize = sp.sp, fontStyle = if (italic) FontStyle.Italic else FontStyle.Normal,
+        fontFamily = family,
         fontWeight = if (strong) FontWeight.SemiBold else FontWeight.Normal,
         lineHeight = (sp * 1.47f).sp, maxLines = lines, overflow = TextOverflow.Ellipsis)
 }
@@ -150,7 +170,7 @@ val LocalChrome = staticCompositionLocalOf { Chrome() }
 @Composable fun DividerLine() = HorizontalDivider(color = Rule, thickness = .7.dp)
 @Composable fun Heading(text: String) {
     Row(Modifier.padding(top = 21.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Txt(text, 18, strong = true)
+        Txt(text, 18, strong = true, family = face)
         Spacer(Modifier.width(14.dp))
         DividerLine()
     }
@@ -188,7 +208,7 @@ val LocalChrome = staticCompositionLocalOf { Chrome() }
             Pill(if (chat) ({ s.go(Screen.MODELS) }) else null) {
                 Spacer(Modifier.width(if (narrow) 11.dp else 20.dp))
                 Txt(page.label, if(narrow) 16 else 18, modifier=Modifier.widthIn(max=(this@BoxWithConstraints.maxWidth-146.dp).coerceAtLeast(0.dp)),
-                    strong = !chat, lines=1)
+                    strong = !chat, lines=1, family = face)
                 if (chat) Icon(Lucide.ChevronDown, null, Modifier.padding(start=6.dp).size(15.dp))
                 Spacer(Modifier.width(if (narrow) 11.dp else 20.dp))
             }
@@ -442,11 +462,12 @@ private fun AnimatedContentTransitionScope<Screen?>.stackMotion(back: Boolean, d
     }
     LaunchedEffect(s.session, s.page, s.article) { if (s.ready) s.loadPage() }
     BackHandler(s.page != Screen.CHAT || s.plus) { s.back() }
-    MaterialTheme(colorScheme = colors, shapes = LotusShapes) {
+    val family = if (s.serif) face else bodyFace
+    MaterialTheme(colorScheme = colors, shapes = LotusShapes, typography = remember(family) { Typography().withFamily(family) }) {
         CompositionLocalProvider(LocalArt provides ImageBitmap.imageResource(R.drawable.cameos),
             LocalChrome provides remember { Chrome() },
             LocalIndication provides SoftPress,
-            LocalTextStyle provides TextStyle(fontFamily = if (s.serif) face else FontFamily.SansSerif, color = Ink)) {
+            LocalTextStyle provides TextStyle(fontFamily = family, color = Ink)) {
             Box(Modifier.fillMaxSize().background(Paper)
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
                 if (!s.ready) return@Box
