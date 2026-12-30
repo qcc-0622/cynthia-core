@@ -48,7 +48,7 @@ class LedgerTests(unittest.TestCase):
         self.db.initialize()
         self.db.initialize()
         snapshot = self.db.snapshot()
-        snapshot.pop("profile")
+        snapshot.pop("profile"), snapshot.pop("open_ask")
         self.assertEqual(snapshot, before)
         self.assertEqual(self.db.exports(), [])
         self.assertEqual(self.db.usage(), [])

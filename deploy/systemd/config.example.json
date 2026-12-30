@@ -11,5 +11,6 @@
   "mood": [],
   "summary_targets": [],
   "include_portrait": false,
+  "ask_user": true,
   "ccr_delivery": false
 }

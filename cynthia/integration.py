@@ -13,7 +13,7 @@ from .gateway import Gateway
 from .ombre import Ombre
 from .privacy import sensitive
 from .quotes import GUIDANCE, GUIDE_FROM, strip_tags
-from .tools import NOTE, SCHEMAS, revision
+from .tools import ASK, NOTE, SCHEMAS, revision
 
 
 def _block(text):
@@ -94,6 +94,11 @@ class Services:
     draft_models: tuple[str, ...] = ()
     background_costs: tuple[Ceiling, ...] = ()
     balance_ok: Callable[[str], bool] | None = None
+    ask_user: bool = False
+
+    @property
+    def configured_tools(self) -> tuple[str, ...]:
+        return (*self.tools, ASK) if self.ask_user else self.tools
 
     def __post_init__(self):
         for names in (self.mood_models, self.outreach_models, self.draft_models):
@@ -111,7 +116,7 @@ class Services:
             raise ValueError("Missing persona or model reference")
         if not math.isfinite(self.recall_timeout) or self.recall_timeout <= 0:
             raise ValueError("Invalid recall timeout")
-        if (not isinstance(self.tools, tuple) or not set(self.tools).issubset(SCHEMAS)
+        if (not isinstance(self.tools, tuple) or not set(self.tools).issubset(SCHEMAS) or ASK in self.tools
                 or len(set(self.tools)) != len(self.tools)):
             raise ValueError("Invalid tool selection")
         if NOTE in self.tools and (not self.approval_binding or not self.gateway.approval_token):

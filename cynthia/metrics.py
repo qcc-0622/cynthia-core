@@ -35,7 +35,8 @@ def record(db, turn_id, sample):
            SELECT m.turn_id,m.version,u.attempt_id,?,? FROM messages m
            JOIN usage u ON u.turn_id=m.turn_id AND u.attempt_id=?
            WHERE m.turn_id=? AND m.role='assistant' AND m.deleted=0
-           AND u.purpose='chat' AND u.stop='end_turn' AND u.state='settled'""",
+           AND u.purpose='chat' AND u.state='settled' AND (u.stop='end_turn' OR (u.stop='tool_use'
+               AND EXISTS (SELECT 1 FROM tool_calls c WHERE c.attempt_id=u.attempt_id AND c.name='core.ask_user')))""",
         (sample.elapsed_ms, sample.window_limit, sample.attempt_id, turn_id))
     if result.rowcount != 1:
         raise ValueError("Missing final chat receipt")

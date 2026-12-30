@@ -8,7 +8,7 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 from uuid import uuid4
 
-from . import context, controls, delivery, initiative, life, media, metrics, profile, quotes, tools, versions
+from . import asks, context, controls, delivery, initiative, life, media, metrics, profile, quotes, tools, versions
 from .privacy import sensitive
 from .tools import label as tools_label
 
@@ -122,7 +122,7 @@ COMMIT;
 """
 
 _STEPS = [(profile.SCHEMA, profile.COLUMNS), (quotes.SCHEMA, quotes.COLUMNS),
-          (tools.ACTIVITY_SCHEMA, tools.ACTIVITY_COLUMNS)]
+          (tools.ACTIVITY_SCHEMA, tools.ACTIVITY_COLUMNS), (asks.SCHEMA, asks.COLUMNS)]
 UNSET = object()
 LATEST = 17 + len(_STEPS)
 
@@ -155,6 +155,7 @@ class Store:
         self.event_retention = event_retention
         self.life = life.Life(self)
         self.services = None
+        self.ask_binding = None
 
     @contextmanager
     def _transaction(self, *, write=False):
@@ -265,6 +266,9 @@ class Store:
         db.execute("DELETE FROM events WHERE id<=?", (event_id - self.event_retention,))
         return event_id
 
+    def _emitter(self, db):
+        return lambda kind, turn_id, ref=None: self._event(db, kind, turn_id, ref=ref)
+
     def _message(self, db, turn_id, role, content, reply_to, source, external_id=None):
         message_id = uuid4().hex
         # The event ID belongs to the original receipt even after old events expire.
@@ -280,7 +284,7 @@ class Store:
 
     def submit(self, binding: str, client_message_id: str, content: str,
                reply_to: str | None = None, attachment=None, replace=None, telegram=None, channel_input=None,
-               *, quote=UNSET) -> tuple[dict, bool]:
+               *, quote=UNSET, ask_answer=None) -> tuple[dict, bool]:
         """quote: a quotes.Quote, None to send or edit without one, UNSET to inherit on edit."""
         if quote is not UNSET and quote is not None and reply_to is None:
             reply_to = quote.source_message_id
@@ -333,6 +337,10 @@ class Store:
                 )
                 message_id = self._message(db, turn_id, "user", content, reply_to, binding, client_message_id)
                 quotes.save(db, message_id, 1, saved)
+                if ask_answer is not None:
+                    asks.answer(db, self._emitter(db), ask_answer, turn_id)
+                else:
+                    asks.void(db, self._emitter(db))  # Typing past an open card voids it.
                 if attachment:
                     db.execute("INSERT INTO attachments VALUES (?,?,?,?)",
                                (turn_id, attachment.name, attachment.mime, attachment.raw()))
@@ -354,6 +362,21 @@ class Store:
             version = receipt.pop("version")
             receipt["quote"] = quotes.stored(kept) if row else saved
             return receipt, row is None
+
+    def ask_allowed(self, turn_id) -> bool:
+        """Only Lune turns get question cards. Private channels have no card UI."""
+        with self._transaction() as db:
+            if tools.ASK in controls.read(db)[1].disabled_tools:
+                return False
+            row = db.execute("SELECT source FROM messages WHERE turn_id=? AND role='user'", (turn_id,)).fetchone()
+            if not row or (self.ask_binding is not None and row[0] != self.ask_binding):
+                return False
+            return not any(db.execute(f"SELECT 1 FROM {table} WHERE turn_id=?", (turn_id,)).fetchone()
+                           for table in ("channel_inputs", "telegram_inputs"))
+
+    def dismiss_ask(self, ask_id) -> dict:
+        with self._transaction(write=True) as db:
+            return asks.dismiss(db, self._emitter(db), ask_id)
 
     def profile(self) -> dict:
         with self._transaction() as db:
@@ -399,6 +422,7 @@ class Store:
                           has_more=len(rows) > limit, cursor=cursor, revision=revision)
             if before_seq is None:
                 result["profile"] = profile.view(db)
+            result["open_ask"] = asks.open_card(db)
             return result
 
     @staticmethod
@@ -521,6 +545,7 @@ class Store:
                    (turn_id,))
         db.execute("DELETE FROM answer_metrics WHERE turn_id=?", (turn_id,))
         db.execute("DELETE FROM quotes WHERE message_id IN (SELECT id FROM messages WHERE turn_id=?)", (turn_id,))
+        asks.void(db, self._emitter(db), turn_id, erase=True)
         for row in versions.erase_turn(db, turn_id):
             self._event(db, "message.deleted", turn_id, row["id"])
         return self._turn(db, turn_id)
@@ -593,7 +618,8 @@ class Store:
                 return self._turn(db, turn_id)
             return turn
 
-    def _resolve(self, turn_id, attempt_id, content, export_delay=None, error_code=None, sample=None, quote=None):
+    def _resolve(self, turn_id, attempt_id, content, export_delay=None, error_code=None, sample=None, quote=None,
+                 ask=None):
         with self._transaction(write=True) as db:
             turn = self._turn(db, turn_id)
             if turn["state"] != "running" or turn["attempt_id"] != attempt_id:
@@ -609,6 +635,7 @@ class Store:
                 answer_id = versions.replace_answer(db, turn_id, content, export_delay)
                 self._save_answer_quote(db, answer_id, quote)
                 self._event(db, "message.updated", turn_id, answer_id)
+                asks.void(db, self._emitter(db), turn_id)  # A new version replaces the old card.
             elif content is not None:
                 answer_id = self._message(db, turn_id, "assistant", content, turn["input_ids"][0], "core")
                 self._save_answer_quote(db, answer_id, quote)
@@ -619,6 +646,14 @@ class Store:
                         "INSERT INTO memory_exports(id,turn_id,due_at) VALUES (?,?,?)",
                         (uuid4().hex, turn_id, time.time() + export_delay),
                     )
+            if content is not None and ask:
+                ask_id = asks.create(db, self._emitter(db), turn_id, answer_id, turn["attempt_id"],
+                                     ask["question"], ask["options"])
+                self._tool_finished(db, [r[0] for r in db.execute(
+                    """UPDATE tool_calls SET state='completed',audit_id=?,
+                       finished_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+                       WHERE action_key=? AND state='in_flight' RETURNING action_key""",
+                    (ask_id, ask["action_key"]))])
             if sample is not None:
                 metrics.record(db, turn_id, sample)
                 if sample.note and not sensitive(sample.note):
@@ -637,10 +672,10 @@ class Store:
 
     def complete(self, turn_id: str, attempt_id: str, content: str, *,
                  export_delay: float | None = None, sample: metrics.Sample | None = None,
-                 quote: dict | None = None) -> bool:
+                 quote: dict | None = None, ask: dict | None = None) -> bool:
         if export_delay is not None and (not math.isfinite(export_delay) or export_delay < 0):
             raise ValueError("export_delay must be non-negative and finite")
-        return self._resolve(turn_id, attempt_id, content, export_delay, sample=sample, quote=quote)
+        return self._resolve(turn_id, attempt_id, content, export_delay, sample=sample, quote=quote, ask=ask)
 
     def fail(self, turn_id: str, attempt_id: str, error_code=None) -> bool:
         return self._resolve(turn_id, attempt_id, None, error_code=error_code)
@@ -1008,6 +1043,8 @@ class Store:
                         data = {key: data[key] for key in ("id", "seq", "turn_id", "version")}
                     else:
                         media.decorate(db, data)
+                elif ref and kind in ("ask", "ask.updated"):
+                    data = asks.view(asks.get(db, ref))
                 elif ref and kind in ("tool.started", "tool.finished"):
                     row = db.execute(tools.ACTIVITY_SELECT + " WHERE c.action_key=?", (ref,)).fetchone()
                     data = {"turn_id": turn_id, "attempt_id": row["generation_id"],

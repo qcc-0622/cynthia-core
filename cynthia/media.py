@@ -70,6 +70,10 @@ def decorate(db, message):
                          (message["turn_id"], message["version"])).fetchone()
         if row:
             message["thinking_summary"] = row[0]
+        from . import asks
+        card = asks.for_message(db, message["id"], message["version"])
+        if card:
+            message["ask"] = card
         used = tool_activity(db, message["turn_id"], message["version"])
         if used:
             message["tools"] = used
@@ -105,7 +109,10 @@ def context_blocks(db, turn_id):
                               ORDER BY seq DESC LIMIT 1""", (turn_id,turn_id,turn_id)).fetchone()
     if proactive:
         blocks.append({"type":"text","text":"【你刚发出的主动消息】\n"+proactive[0]})
-    from . import quotes
+    from . import asks, quotes
+    card = asks.prompt_block(db, turn_id)
+    if card:
+        blocks.append({"type": "text", "text": card})
     sentence = quotes.prompt_block(db, turn_id)
     quote = None if sentence else db.execute("""SELECT q.content FROM messages m JOIN messages q ON q.id=m.reply_to
                            WHERE m.role='user' AND m.turn_id=? AND q.deleted=0""", (turn_id,)).fetchone()

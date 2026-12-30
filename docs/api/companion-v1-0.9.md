@@ -32,7 +32,7 @@
 }
 ```
 
-- `features.ask_user` 只表示服务端支持提问卡片。模型是否真的会用，还要看主人是否在 `PUT /v1/controls` 的 `disabled_tools` 里关掉了 `core.ask_user`，以及当前推理是否接了网关（模拟模式没有工具）。
+- `features.ask_user` 表示部署配置打开了提问卡片（`ask_user`，systemd 示例默认 `true`，测试和模拟模式默认关闭）。模型是否真的会用，还要看主人是否在 `PUT /v1/controls` 的 `disabled_tools` 里关掉了 `core.ask_user`。
 - `features.transcribe` 为 `false` 时 `transcribe` 字段为 `null`，此时 `POST /v1/transcribe` 返回 `503 asr_unavailable`。
 - `transcribe.formats` 是**当前所配 ASR 供应商**支持的上传类型，见第 5 节。
 
@@ -263,7 +263,9 @@ data: {"turn_id":"t7…","attempt_id":"g1…","tool_id":17,"name":"mcp.weather.f
 
 - 参数：`question` 为 1–200 个字符；`options` 为 2–4 个字符串，每个 1–40 个字符，去掉首尾空白后不能为空，也不能重复。不合规的调用让本轮失败（与其他非法工具调用一致）。
 - 只在 Lune 设备发起的轮次里提供。来自 Telegram、QQ、微信的轮次不提供这个工具。主人可以在 `PUT /v1/controls` 的 `disabled_tools` 里加入 `core.ask_user` 关掉它，`GET /v1/controls/tools` 会列出它，`risk` 为 `local`。
-- 模型调用后，本轮**立即结束**，不再继续推理。助手消息的 `content` 就是问题文字，本轮正常发 `message.created` 和 `turn.completed`。工具调用前的中间文字不显示。
+- 模型调用后，本轮**立即结束**，不再继续推理。本轮正常发 `message.created` 和 `turn.completed`。助手消息的 `content` 是"开场文字 + 空行 + 问题"；模型没有写开场文字时就是问题本身。卡片上再显示选项即可，问题文字客户端可以只在气泡里显示一次。
+- 只开了提问卡片、没有其他工具时，回复照常流式显示（`text.delta`）。同时开了读取类工具时，沿用"只显示最终一步"的规则：读取工具之前的中间文字不显示，提问之前的那段开场文字在完成时随消息一起出现。
+- 账单：这一轮最后一次推理的 `stop` 是 `tool_use`，仍计入 `GET /v1/usage/latest`。
 
 ### 4.1 持久事件
 

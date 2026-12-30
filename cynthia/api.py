@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from . import controls, delivery, initiative, media, profile, quotes, tools
+from . import asks, controls, delivery, initiative, media, profile, quotes, tools
 from .telegram import Telegram
 from .integration import Services
 from .life import InvalidOutreach, SettingsChanged, SettingsUpdate, UnknownModel
@@ -36,9 +36,12 @@ class Message(BaseModel):
     replace: media.Replacement | None = None
     reply_to: str | None = Field(default=None, min_length=1, max_length=128)
     quote: quotes.Quote | None = None
+    ask_answer: asks.Answer | None = None
 
     @model_validator(mode="after")
     def consistent_quote(self):
+        if self.ask_answer and self.replace:
+            raise ValueError("An answer cannot edit an earlier message")
         if self.quote and self.reply_to is not None and self.reply_to != self.quote.source_message_id:
             raise ValueError("reply_to differs from the quoted message")
         return self
@@ -188,6 +191,7 @@ def create_app(db_path: Path, bindings: dict[str, str], *, model: Model | None =
     db_path = Path(db_path).resolve()
     store = Store(db_path, event_retention=event_retention)
     store.life.capture = life_binding is not None
+    store.ask_binding = life_binding
     if outreach is not None:
         outreach.validate(tokens, life_binding)
         store.life.adapters = outreach
@@ -270,6 +274,8 @@ def create_app(db_path: Path, bindings: dict[str, str], *, model: Model | None =
         profile.ProfileChanged: (409, "profile_changed"),
         profile.InvalidImage: (422, "invalid_image"),
         quotes.QuoteMismatch: (422, "quote_mismatch"),
+        asks.AskClosed: (409, "ask_closed"),
+        asks.InvalidChoice: (422, "invalid_input"),
         ApiError: None,
     }
 
@@ -294,7 +300,7 @@ def create_app(db_path: Path, bindings: dict[str, str], *, model: Model | None =
 
     def features():
         return {"profile": True, "quote_v2": True, "assistant_quote": True, "tool_activity": True,
-                "ask_user": True, "transcribe": False}
+                "ask_user": bool(services and services.ask_user), "transcribe": False}
 
     @app.get("/v1/bootstrap")
     def bootstrap(response: Response, _=Depends(binding)):
@@ -347,6 +353,15 @@ def create_app(db_path: Path, bindings: dict[str, str], *, model: Model | None =
             return Response(status_code=304, headers=headers)
         return Response(data, media_type="image/jpeg", headers=headers)
 
+    @app.post("/v1/asks/{ask_id}/dismiss")
+    async def dismiss_ask(ask_id: str, _=Depends(owner_device)):
+        if len(ask_id) != 32 or any(c not in "0123456789abcdef" for c in ask_id):
+            raise NotFound
+        runtime = app.state.runtime
+        result = await runtime.write(store.dismiss_ask, ask_id)
+        runtime.notify()
+        return result
+
     @app.post("/v1/messages")
     async def submit(request: Request, response: Response, device: str = Depends(binding)):
         # Bound even chunked uploads before JSON parsing or image decoding.
@@ -362,6 +377,8 @@ def create_app(db_path: Path, bindings: dict[str, str], *, model: Model | None =
         if message.client_message_id.startswith(("telegram:", "qq:", "wechat:")):
             raise RequestValidationError([])
         options = {"quote": message.quote} if "quote" in message.model_fields_set or not message.replace else {}
+        if message.ask_answer:
+            options["ask_answer"] = message.ask_answer
         receipt, created = await app.state.runtime.submit(
             device, message.client_message_id, message.content, message.reply_to, message.attachment, message.replace,
             **options
@@ -527,15 +544,16 @@ def create_app(db_path: Path, bindings: dict[str, str], *, model: Model | None =
 
         @app.get("/v1/controls/tools")
         async def catalog(_=Depends(owner)):
-            configured = services.tools if services else ()
+            configured = services.configured_tools if services else ()
             allowed = await asyncio.to_thread(store.permitted_tools, configured)
             online = []
             if configured:
                 try:
                     async with asyncio.timeout(3):
-                        online = await services.gateway.available_tools(configured)
+                        online = await services.gateway.available_tools(services.tools)
                 except TimeoutError:
                     pass
+            online = [*online, *([tools.ASK] if tools.ASK in configured else [])]
             return {"tools": [dict(name=name, enabled=name in allowed, available=name in online,
                                    risk=tools.risk(name)) for name in configured],
                     "approval": bool(services and services.approval_binding==life_binding)}

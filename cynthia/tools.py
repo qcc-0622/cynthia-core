@@ -13,6 +13,8 @@ WEATHER = "mcp.weather.forecast"
 CALENDAR = "mcp.calendar.list"
 NAMES = (CALENDAR, WEATHER)
 NOTE = "lab.notes.create"
+ASK = "core.ask_user"  # Handled inside Core: never in the Gateway catalog, never dispatched.
+ASK_REVISION = "+ask-v1"
 MAX_CALLS = 2
 Identifier = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,128}$")]
 
@@ -45,13 +47,26 @@ class Note(Strict):
         return self
 
 
-SCHEMAS = {WEATHER: Forecast, CALENDAR: Calendar, NOTE: Note}
+class Ask(Strict):
+    question: str = Field(min_length=1, max_length=200)
+    options: list[Annotated[str, Field(min_length=1, max_length=40)]] = Field(min_length=2, max_length=4)
+
+    @model_validator(mode="after")
+    def visible(self):
+        options = [o.strip() for o in self.options]
+        if (not self.question.strip() or not all(options) or len(set(options)) != len(options)
+                or any(sensitive(t) for t in (self.question, *options))):
+            raise ValueError("Invalid question card")
+        return self
+
+
+SCHEMAS = {WEATHER: Forecast, CALENDAR: Calendar, NOTE: Note, ASK: Ask}
 
 
 def revision(names):
-    if NOTE in names:
-        return WRITE_REVISION
-    return REVISION if names else "none-v1"
+    rest = [n for n in names if n != ASK]
+    base = WRITE_REVISION if NOTE in rest else REVISION if rest else "none-v1"
+    return base + ASK_REVISION if ASK in names else base
 
 
 LABELS = {WEATHER: "查天气", CALENDAR: "看日程", NOTE: "写便签", "core.ask_user": "提问"}
@@ -83,14 +98,14 @@ ACTIVITY_SELECT = """SELECT c.seq,c.name,c.state,c.created_at,c.finished_at,c.ge
 
 
 def risk(name):
-    return "write" if name == NOTE else "readonly"
+    return "write" if name == NOTE else "local" if name == ASK else "readonly"
 
 
 class ToolRequest(Strict):
     attempt_id: Identifier
     call_id: Identifier
     name: str
-    args: dict[str, str]
+    args: dict[str, str | list[str]]
 
     @model_validator(mode="after")
     def valid_args(self):
@@ -103,12 +118,14 @@ class ToolRequest(Strict):
 class ToolCall(ToolRequest):
     run_id: Identifier
     action_key: Identifier
-    toolset_revision: Literal["read-v1", "sandbox-note-v1"]
+    toolset_revision: Literal["read-v1", "sandbox-note-v1", "read-v1+ask-v1", "sandbox-note-v1+ask-v1"]
     deadline: int
     approval_id: Identifier | None = None
 
     @model_validator(mode="after")
     def approval_required(self):
+        if self.name == ASK:
+            raise ValueError("Core answers questions locally")
         if (self.name == NOTE) != (self.approval_id is not None):
             raise ValueError("Invalid approval binding")
         return self

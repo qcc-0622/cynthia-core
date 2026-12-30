@@ -1,12 +1,14 @@
 """One generation worker per SQLite database. Optional isolated integration workers."""
 
 import asyncio
+import json
 import logging
 import time
 from collections.abc import AsyncIterator, Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from functools import partial
+from types import SimpleNamespace
 from uuid import uuid4
 
 from .context import ContextOverflow
@@ -16,7 +18,7 @@ from .metrics import Sample
 from .privacy import sensitive
 from .quotes import QuoteFilter
 from .store import Store
-from .tools import MAX_CALLS, NOTE, ToolCall, ToolRequest, continuation, revision
+from .tools import ASK, MAX_CALLS, NOTE, ToolCall, ToolRequest, continuation, revision
 
 Model = Callable[[list[dict]], AsyncIterator[str]]
 log = logging.getLogger(__name__)
@@ -61,6 +63,7 @@ class Runtime:
         self.pending_approval = None
         self.profile_revision = 0
         self.quote: dict | None = None
+        self.ask: dict | None = None
         self._sink = self._preview
 
     async def write(self, operation, *args, **kwargs):
@@ -117,6 +120,7 @@ class Runtime:
         turn_id, attempt = job["id"], job["attempt_id"]
         self.preview = []
         self.quote = None
+        self.ask = None
         self.attempt = attempt
         task = asyncio.create_task(self._generate(job))
         self.active = (turn_id, task)
@@ -167,6 +171,10 @@ class Runtime:
                     reply.feed(chunk)
         reply.close()
         answer = "".join(self.preview)
+        ask = self.ask
+        if ask:
+            # The visible preamble (if any) stays; the card's question closes the bubble.
+            answer = (answer.strip() + "\n\n" + ask["question"]) if answer.strip() else ask["question"]
         if not answer.strip():
             raise ValueError("Empty answer")
         delay = self.services.export_delay if self.services else None
@@ -175,7 +183,7 @@ class Runtime:
             quote = {k: quote[k] for k in ("source_message_id", "text", "start", "end")}
         committed = await self.write(
             self.store.complete, job["id"], job["attempt_id"], answer, export_delay=delay, sample=sample,
-            quote=quote,
+            quote=quote, ask=ask,
         )
         if committed:
             self.delivery_ready.set()
@@ -273,12 +281,29 @@ class Runtime:
                 b.get("text") == f"【Ombre 参考资料】\n{memory}\n【当前消息】\n"
                 for b in payload["messages"][-1]["content"])):
             self.last_recall = (job["id"], job["attempt_id"], memory[:4096])
+        if services.ask_user and await asyncio.to_thread(self.store.ask_allowed, job["id"]):
+            selected = sorted({*selected, ASK})
         payload["tool_names"] = selected
         payload["toolset_revision"] = revision(selected)
-        if not selected:
-            _, sample = await self._stream_inference(services, payload, self._sink)
+        if not selected or selected == [ASK]:
+            # A question card has no hidden intermediate step, so text can stream as usual.
+            tool, sample = await self._stream_inference(services, payload, self._sink)
+            if tool is not None:
+                await self._ask(job, tool, used_memory=allowed != "disabled")
             return sample
         return await self._with_tools(job, services, payload, used_memory=allowed != "disabled")
+
+    async def _ask(self, job, tool, *, used_memory):
+        """End the turn on a question card. Core answers it; nothing is dispatched."""
+        if tool.name != ASK:
+            raise ValueError("Unexpected tool")
+        call = SimpleNamespace(name=ASK, action_key=uuid4().hex, attempt_id=tool.attempt_id)
+        reserved = await self.write(self.store.reserve_tool, job, call, used_memory=used_memory)
+        self.notify()
+        if not reserved:
+            raise RuntimeError("Inactive tool request")
+        self.ask = {"question": tool.args["question"].strip(),
+                    "options": [o.strip() for o in tool.args["options"]], "action_key": call.action_key}
 
     def proposal(self, turn_id):
         pending = self.pending_approval
@@ -322,7 +347,11 @@ class Runtime:
             if tool is None:
                 self._sink(text)
                 return sample
-            signature = (tool.name, tuple(sorted(tool.args.items())))
+            if tool.name == ASK:
+                self._sink(text)
+                await self._ask(job, tool, used_memory=used_memory)
+                return sample
+            signature = (tool.name, json.dumps(tool.args, sort_keys=True, ensure_ascii=False))
             if (len(seen_ids) >= MAX_CALLS or tool.call_id in seen_ids
                     or signature in seen_args):
                 raise ValueError("Tool loop stopped")
