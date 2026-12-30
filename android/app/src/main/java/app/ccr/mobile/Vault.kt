@@ -11,7 +11,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /** One encrypted device binding. No history, message bodies or model keys are persisted. */
-class Vault(context: Context) {
+class Vault(private val context: Context) {
     private val prefs = context.getSharedPreferences("device", Context.MODE_PRIVATE)
     private val alias = "ccr-device-v1"
     private fun key(): SecretKey {
@@ -28,6 +28,7 @@ class Vault(context: Context) {
         cipher.init(Cipher.ENCRYPT_MODE, key())
         cipher.updateAAD(address.toByteArray())
         val sealed = Base64.encodeToString(cipher.iv + cipher.doFinal(token.toByteArray()), Base64.NO_WRAP)
+        Alerts.disable(context)
         check(prefs.edit().putString("url", address).putString("sealed", sealed).commit())
     }
     fun read(): Gateway? {
@@ -38,5 +39,5 @@ class Vault(context: Context) {
         cipher.updateAAD(address.toByteArray())
         return Gateway(address, String(cipher.doFinal(bytes, 12, bytes.size - 12), Charsets.UTF_8))
     }
-    fun clear() { check(prefs.edit().clear().commit()) }
+    fun clear() { Alerts.disable(context); check(prefs.edit().clear().commit()) }
 }

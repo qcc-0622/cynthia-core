@@ -75,6 +75,15 @@ def decorate(db, message):
 
 def context_blocks(db, turn_id):
     blocks = []
+    # The latest assistant-initiated message has no paired user turn in rolling history.
+    proactive = db.execute("""SELECT content FROM messages WHERE role='assistant'
+                              AND source IN ('initiative:cynthia','initiative:telegram') AND deleted=0
+                              AND seq<(SELECT seq FROM messages WHERE turn_id=? AND role='user')
+                              AND seq>COALESCE((SELECT MAX(seq) FROM messages WHERE role='user'
+                                  AND turn_id<>? AND seq<(SELECT seq FROM messages WHERE turn_id=? AND role='user')),0)
+                              ORDER BY seq DESC LIMIT 1""", (turn_id,turn_id,turn_id)).fetchone()
+    if proactive:
+        blocks.append({"type":"text","text":"【你刚发出的主动消息】\n"+proactive[0]})
     quote = db.execute("""SELECT q.content FROM messages m JOIN messages q ON q.id=m.reply_to
                            WHERE m.role='user' AND m.turn_id=? AND q.deleted=0""", (turn_id,)).fetchone()
     if quote:

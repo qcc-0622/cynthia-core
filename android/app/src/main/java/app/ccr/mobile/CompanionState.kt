@@ -251,7 +251,7 @@ class CompanionState(app: Application) : AndroidViewModel(app) {
         paths.forEach { load(it) }
     }
 
-    fun latestActivity() = lines.lastOrNull { !it.mine }?.let { listOf("turns/${it.turn}/activity") }.orEmpty()
+    fun latestActivity() = lines.lastOrNull { !it.mine && !it.proactive }?.let { listOf("turns/${it.turn}/activity") }.orEmpty()
 
     fun control(path: String, body: Obj, done: () -> Unit = {}) {
         if (controlling) return
@@ -371,7 +371,7 @@ class CompanionState(app: Application) : AndroidViewModel(app) {
         val line = lines.lastOrNull()?.takeIf { !it.mine }
         answerTarget = line
         sheet = Sheet.REPLIES
-        if (line == null) return
+        if (line == null || line.proactive) return
         if (demo) {
             if (demoReplies.isEmpty()) demoReplies = listOf(line.body)
         } else load("turns/${line.turn}/answers")
@@ -607,9 +607,9 @@ class CompanionState(app: Application) : AndroidViewModel(app) {
                         "message.created", "message.updated" -> {
                             val msg = d.line()
                             lines = (lines.filterNot { it.id == msg.id } + msg).sortedBy { it.seq }
-                            if (!msg.mine) partial = null
+                            if (!msg.mine && !msg.proactive) partial = null
                             invalidateInitiative()
-                            if (event.kind == "message.updated") refreshCompanion()
+                            if (msg.proactive || event.kind == "message.updated") refreshCompanion()
                         }
                         "message.deleted" -> {
                             val deleted = d.str("id")

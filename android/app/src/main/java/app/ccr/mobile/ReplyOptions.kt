@@ -23,7 +23,9 @@ import kotlinx.serialization.json.*
     var selection by remember { mutableStateOf<Long?>(null) }
     var regenerate by remember { mutableStateOf(false) }
     Txt("最新回复",19,strong=true)
-    if (line == null || line != s.lines.lastOrNull() || !s.canAct) {
+    if (line?.proactive == true) {
+        Txt("这是一条主动来信。长按消息可以引用或删除。",14,Muted,Modifier.padding(vertical=14.dp))
+    } else if (line == null || line != s.lines.lastOrNull() || !s.canAct) {
         Txt("回复更新中，请稍后重新查看。",14,Muted,Modifier.padding(vertical=14.dp))
     } else {
         Txt(line.body,15,Muted,Modifier.padding(vertical=13.dp),lines=4)

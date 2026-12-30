@@ -150,6 +150,7 @@ class ScreenTest : ScreenFixture() {
                     getNode(view,"上游余额不足时暂停")
                     getNode(view,"保存后台预算")
                 }
+                Screen.CHANNELS -> getNode(view,"允许主动发送")
                 Screen.CACHE -> getNode(view,"最近回复的缓存")
                 Screen.TOOLS -> getNode(view,"聊天工具授权")
                 Screen.MEMORY -> getNode(view,"暂停记忆")
@@ -182,6 +183,14 @@ class ScreenTest : ScreenFixture() {
         s.remove(s.lines.last())
         settle()
         assertEquals(11,s.lines.size)
+        s.go(Screen.SETTINGS)
+        settle()
+        press(view,"模拟主动来信")
+        assertTrue(s.lines.last().proactive)
+        assertEquals(Screen.CHAT,s.page)
+        settle()
+        capture(view,"LETTER")
+        getNode(view,"主动来信")
         controller.pause().stop().destroy()
     }
 }

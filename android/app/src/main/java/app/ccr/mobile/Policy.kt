@@ -115,17 +115,33 @@ import kotlinx.serialization.json.*
         }
         Screen.CHANNELS -> {
             Heading("由他决定")
-            Txt("每次只选一个可用渠道，也可以等待。当前仅演练，不会发送消息。",15,Muted)
+            Txt("每次只选一个可用渠道，也可以等待。未允许发送的渠道只做演练。",15,Muted)
             if (channels.isEmpty()) Problem(s,"life/channels")
             if (out.str("model").isBlank()) Entry("先选择主动决策模型") { s.go(Screen.MODELS) }
             Heading("可选渠道")
             val chosen = out.strings("channels")
+            val deliver = out.strings("deliver")
+            val routes = channels.strings("delivery")
+            fun names(values: List<String>) = JsonArray(values.map { JsonPrimitive(it) })
             listOf("cynthia","telegram","qq","wechat").forEach { name ->
                 val connected = name in channels.strings("available")
                 Toggle(channel(name) + if(connected) "" else "   ·  未连接",name in chosen,
                     name in chosen || (connected && out.str("model").isNotBlank())) {
                     val list = if (it) chosen + name else chosen - name
-                    contact("channels",JsonArray(list.map { key -> JsonPrimitive(key) }))
+                    val next = out.with("channels",names(list))
+                    update("outreach",if (name in deliver && !it) next.with("deliver",names(deliver-name)) else next)
+                }
+            }
+            Heading("允许主动发送")
+            if (routes.isEmpty()) Txt("网关尚未开启发送，仅生成草稿。",14,Muted)
+            else {
+                if (s.demo) Txt("本机演示，不会发送消息。",14,Muted)
+                if (out.str("draft_model").isBlank()) Entry("先选择主动草稿模型") { s.go(Screen.MODELS) }
+                routes.forEach { name ->
+                    Toggle(channel(name),name in deliver,name in deliver ||
+                        (name in chosen && name in channels.strings("available") && out.str("draft_model").isNotBlank())) {
+                        contact("deliver", names(if (it) deliver+name else deliver-name))
+                    }
                 }
             }
             Heading("隐私")
@@ -146,11 +162,12 @@ import kotlinx.serialization.json.*
             if (channels.isEmpty()) Problem(s,"life/channels")
             else {
                 OptionsRow("主动决策",out.str("model","停用"),listOf("停用")+channels.strings("models")) {
-                    if (it=="停用") update("outreach", out.with("channels",JsonArray(emptyList())).with("model",JsonNull))
+                    if (it=="停用") update("outreach", out.with("channels",JsonArray(emptyList())).with("model",JsonNull).with("deliver",JsonArray(emptyList())))
                     else contact("model", JsonPrimitive(it))
                 }
                 OptionsRow("主动草稿",out.str("draft_model","停用"),listOf("停用")+channels.strings("draft_models")) {
-                    contact("draft_model",if(it=="停用")JsonNull else JsonPrimitive(it))
+                    if (it=="停用") update("outreach",out.with("draft_model",JsonNull).with("deliver",JsonArray(emptyList())))
+                    else contact("draft_model",JsonPrimitive(it))
                 }
             }
             Heading("滚动摘要")
@@ -159,9 +176,12 @@ import kotlinx.serialization.json.*
         else -> Unit
     }
     change?.let { next ->
+        val allow = next.obj("outreach").strings("deliver") - out.strings("deliver").toSet()
         val disable = cfg.yes("mood_enabled") && !next.yes("mood_enabled")
         AlertDialog(onDismissRequest={change=null},title={Text("更新网关设置？")},text={
-            Text((if (disable) "关闭心情会清除已有心情记录，并关闭心情唤醒。" else "")+
+            Text((if (allow.isEmpty()) "" else "允许他主动发送到 " + allow.joinToString("、") { channel(it) } +
+                "。消息会进入共享对话，已发出的消息无法通过关闭开关撤回。") +
+                (if (disable) "关闭心情会清除已有心情记录，并关闭心情唤醒。" else "")+
                 "变更将使现有草稿和回看计划失效。启用模型任务可能产生费用。")
         }, confirmButton={TextButton(onClick={
             if (basedOn==s.data("life/settings").long("revision")) s.change(next) else s.tell("设置已刷新，请重新选择")

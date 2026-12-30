@@ -96,3 +96,9 @@
 - 用户授权继续开发至第四轮。第三轮 f09cc85 主要是消息与附件，第四轮 0.4.0 包括工具、记忆、缓存、预算与相应测试。均只在 cynthia-core 本地开发，未推送这两轮，未修改原网关与 Ombre。验收和复跑情况见 docs/07-roadmap.md，协议见 docs/03-data-api.md。SQLite 迁移到 v15，新增依赖 Pillow。
 - 预览包 /workspace/shared/downloads/CCR-0.4.0-preview.apk，图册 CCR-android-0.4.pdf。只用合成数据、隔离副本、回环端口与本地模型。继续避免读取正式数据和触发外发。未进入第五轮。真实模型公开摘要、视觉、手机系统选择器与持续运行行为需另行验证。
 - 预算默认关闭。仅对 Core 四类后台任务生效，启用前需由网关配置 Services.background_costs 的可信最坏成本。余额保护读取本地监控缓存。网关摘要池选路未改变。工具由预配置目录和主人开关共同限制，未开放任意写操作。
+
+## 2026-12-30 · 第五轮 CCR 0.5.0
+
+- 仅在 cynthia-core 内开发。安装包和界面图册位于 /workspace/shared/downloads/CCR-0.5.0-preview.apk 和 CCR-android-0.5.pdf。仅本地提交，未部署或启用真实机器人。
+- 见 docs/03-data-api.md 末节的 v16 示例。cynthia/delivery.py 持久化单渠道投递状态，telegram.py 提供可注入模拟传输的单人私聊。默认不启动机器人、不允许主动发送。连接真实服务需另获授权，避免装载个人数据、外部机器人或令牌。普通聊天和主动发送是两项不同许可。
+- 后端 202 项、网关副本 16 项、安卓常规 9 项、独立回环 1 项通过。沿用上方本地模型命令，将 --require-draft 换成 --require-ccr 可以复现临时共享对话投递。未连正式平台。Android 使用 JobScheduler 做可选周期提醒，待真机验证通知权限、触达延迟与系统回收后的行为。

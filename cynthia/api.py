@@ -15,7 +15,8 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from . import controls, initiative, media, tools
+from . import controls, delivery, initiative, media, tools
+from .telegram import Telegram
 from .integration import Services
 from .life import InvalidOutreach, SettingsChanged, SettingsUpdate, UnknownModel
 from .outreach import Adapters
@@ -131,7 +132,8 @@ async def stream(runtime: Runtime, cursor: int, page: tuple[list, str | None],
 def create_app(db_path: Path, bindings: dict[str, str], *, model: Model | None = None,
                services: Services | None = None, event_retention: int = 1000,
                life_binding: str | None = None, owner_reads: APIRouter | None = None,
-               outreach: Adapters | None = None) -> FastAPI:
+               outreach: Adapters | None = None, enable_ccr_delivery: bool = False,
+               telegram: Telegram | None = None) -> FastAPI:
     if model is not None and services is not None:
         raise ValueError("Configure only one inference source")
     tokens = dict(bindings)
@@ -150,6 +152,14 @@ def create_app(db_path: Path, bindings: dict[str, str], *, model: Model | None =
     if outreach is not None:
         outreach.validate(tokens, life_binding)
         store.life.adapters = outreach
+    if enable_ccr_delivery:
+        if "cynthia" not in store.life.adapters.endpoints:
+            raise ValueError("CCR delivery requires the bound owner endpoint")
+        store.life.routes["cynthia"] = "owner:" + life_binding
+    if telegram is not None:
+        if "telegram" not in store.life.adapters.endpoints:
+            raise ValueError("Telegram requires its own private endpoint")
+        store.life.routes["telegram"] = telegram.route
     store.life.draft_models = services.draft_models if services and life_binding else ()
     store.life.review_models = services.outreach_models if services and life_binding else ()
     store.life.models = services.mood_models if services and life_binding else ()
@@ -169,6 +179,10 @@ def create_app(db_path: Path, bindings: dict[str, str], *, model: Model | None =
             await runtime.write(store.initialize, mode="integration" if services else "mock")
             async with asyncio.TaskGroup() as tasks:
                 workers = [tasks.create_task(runtime.run(), name="cynthia-worker")]
+                if telegram is not None:
+                    endpoint = store.life.adapters.endpoints["telegram"]
+                    workers.append(tasks.create_task(telegram.poll(runtime, endpoint.binding), name="bot-receive"))
+                    workers.append(tasks.create_task(delivery.run(runtime,telegram), name="bot-deliver"))
                 if life_binding is not None:
                     changed = app.state.life_changed = asyncio.Event()
                     workers.append(tasks.create_task(store.life.run(runtime, changed), name="life-clock"))
@@ -183,6 +197,9 @@ def create_app(db_path: Path, bindings: dict[str, str], *, model: Model | None =
                 finally:
                     for worker in workers:
                         worker.cancel()
+                    if telegram is not None:
+                        await asyncio.gather(*workers,return_exceptions=True)
+                        await telegram.transport.aclose()
 
     app = FastAPI(title="Cynthia Core · local mock", lifespan=lifespan,
                   docs_url=None, redoc_url=None, openapi_url=None)
@@ -230,6 +247,8 @@ def create_app(db_path: Path, bindings: dict[str, str], *, model: Model | None =
             message = await asyncio.to_thread(Message.model_validate_json, raw)
         except ValueError:
             raise RequestValidationError([]) from None
+        if message.client_message_id.startswith("telegram:"):
+            raise RequestValidationError([])
         receipt, created = await app.state.runtime.submit(
             device, message.client_message_id, message.content, message.reply_to, message.attachment, message.replace
         )
@@ -421,10 +440,15 @@ def create_app(db_path: Path, bindings: dict[str, str], *, model: Model | None =
                     return {"turn_id": turn_id, "text": text}
             return {}
 
+        @app.get("/v1/life/alerts")
+        def phone_alerts(_=Depends(owner)):
+            return delivery.alerts(store)
+
         @app.get("/v1/life/channels")
         def contact_channels(_=Depends(owner)):
             adapters = store.life.adapters
-            return {"dry_run": True, "bound": list(adapters.endpoints), "available": adapters.available(),
+            return {"dry_run": store.life.settings()["dry_run"], "delivery": list(store.life.routes),
+                    "bound": list(adapters.endpoints), "available": adapters.available(),
                     "sources": list(adapters.readers), "models": list(store.life.review_models),
                     "draft_models": list(store.life.draft_models)}
 

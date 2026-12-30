@@ -327,3 +327,23 @@ due 使用 Unix 秒。可查看最近 40 条计划。状态有 pending、claimed
 同一 SQLite 写事务检查限额、选模型、记录待结算项和预留。结算复用 usage 的幂等账本。经济模式仅在原模型无法使用时选择该用途同一币种内更便宜的已配置模型。摘要固定使用原有池。可选 balance_guard 由 Services.balance_ok 读取网关内存中的余额监控信号，所有绑定站点须有两小时以内且未低于提醒线的记录，缺失时不发起。此入口不主动联网查余额，也不调用告警服务。
 
 工具开关只作用于已授权的聊天工具。展示和调用前都校验权限，已发出的动作不保证撤销。当前受限于天气、日历两个只读适配器和独立沙箱笔记审批。笔记使用原有 approval 接口，逐次授权，超时拒绝。没有新增任意写工具和外发权限。
+
+## CCR 0.5 · 主动来信与单人私聊
+
+v16 迁移只建空队列，不给旧配置增加发送许可。以下均使用临时数据库。可运行 `python -B -m unittest tests.test_telegram tests.test_outreach`，只用模拟传输。
+
+1. 在服务端设置唯一的主人绑定和渠道，向 `create_app` 或 `mount_companion` 显式传入 `enable_ccr_delivery=True` 才能启用 CCR 投递能力。接入 Telegram 需另传 `telegram=Telegram(token, owner_id, transport=...)`，并在 outreach 中绑定单独设备。测试必须注入 `httpx.MockTransport`，省略 transport 会访问 Telegram。服务端单独保管令牌。直接注入机器人便会轮询和回复普通私聊，无需允许主动联系。只支持独占长轮询，不能与 webhook 或另一个消费者同时使用。
+2. 主人读取 `GET /v1/life/channels`。例如 `{"delivery":["cynthia"],"available":["cynthia","telegram"],"dry_run":true}`，省略其余字段。delivery 表示服务器已配置的发送渠道，available 是当前可考虑的渠道。手机不能指定收件人。
+3. 先读取 `GET /v1/life/settings`，按需更新整份 settings 并带原 revision 提交。下例仅为其中的 outreach 字段。需另启用唤醒或定时检查。模型、信号和渠道须已绑定。
+
+```json
+{"channels":["cynthia","telegram"],"deliver":["cynthia"],"private_channels":["cynthia"],"sources":["todo"],"model":"economy","draft_model":"demo"}
+```
+
+deliver 必须同时属于 channels 和服务端 delivery，需要草稿模型，默认空列表。dry_run 只表示所有主动发送都关闭。上例若模型选中 Telegram，仅生成私有草稿，绝不改发 CCR。关闭许可或改变收件人会阻止未发出的旧任务。无法撤回平台已经受理的消息。
+
+- 主动来信通过 `message.created` 和普通快照同步，来源为 `initiative:cynthia` 或 `initiative:telegram`。该轮只有一条 assistant，input_ids 为空，可以引用和删除，不能重新生成。服务端把这段话带给下一次集成模型请求，不触发新的心情分析、记忆导出或聊天计费。生成成本沿用 draft 账本。最新聊天用量保持指向最近一轮普通回复。
+- `GET /v1/life/alerts` 仅主人可读。返回 `{"latest":{"id":"sample","seq":42}}` 或 `{"latest":null}`。只查最后一次用户输入之后、未删除的 CCR 主动消息。设备自行按序号去重。Telegram 的消息不会再次触发 CCR 后台提醒。
+- `GET /v1/life/checks` 增加 delivery 和 attempts。未投递为 null。queued 等待、sending 正在发送、sent 已写入 CCR 或平台确认、skipped 已取消、failed 明确失败、unknown 待核对。sent 不代表对方已读。只将未进入投递流程的草稿返回给 `GET /v1/life/initiative`。
+- Telegram 仅处理一小时以内、绑定本人发送到私聊的普通文字，忽略群组、其他账号、命令和媒体。入站游标与消息同事务写入。`telegram:` 为保留的客户端消息编号前缀。只为首次完成的入站回复排队。超过 4096 字的回复发节选，原文留在共享会话。
+- 主动投递有效期五分钟，普通待发回复一小时。每次发送前重新检查目的地和有效性。仅对明确的 429 和 1 到 300 秒内的 retry_after 重试，最多三次尝试。超时、回执不匹配和重启时处于发送中的任务记为 unknown，不自动重发。只有确认的 Telegram 主动消息才同步进共享聊天。

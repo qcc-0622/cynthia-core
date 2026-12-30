@@ -135,10 +135,12 @@ def list_items(life):
         drafts = db.execute("""SELECT d.check_id,d.body,d.expires,r.channel,d.attempt_id
                                FROM contact_drafts d JOIN contact_reviews r USING(check_id)
                                WHERE d.body IS NOT NULL AND d.expires>? AND r.action='contact'
+                               AND NOT EXISTS (SELECT 1 FROM deliveries x WHERE x.check_id=d.check_id)
                                ORDER BY d.check_id DESC LIMIT 20""", (life.clock(),))
         plans = db.execute("""SELECT id,task,due,state,reason,result_id FROM followups
                               ORDER BY id DESC LIMIT 40""")
-        return {"dry_run": True, "drafts": [dict(r) for r in drafts], "plans": [dict(r) for r in plans]}
+        from .life import _read
+        return {"dry_run": not _read(db)[1].outreach.deliver, "drafts": [dict(r) for r in drafts], "plans": [dict(r) for r in plans]}
 
 
 def cancel(life, key):

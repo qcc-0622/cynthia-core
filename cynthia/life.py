@@ -133,7 +133,7 @@ def _next(kind, cfg, now):
 def _settings(row, cfg, models):
     return {"revision": row["revision"], "settings": cfg.model_dump(), "timezone": TZ.key,
             "mood_calls_enabled": cfg.mood_enabled and cfg.mood_model in models,
-            "dry_run": True, "mood_due": row["mood_due"], "keepalive_due": row["keepalive_due"]}
+            "dry_run": not cfg.outreach.deliver, "mood_due": row["mood_due"], "keepalive_due": row["keepalive_due"]}
 
 
 def _decision(db, row, cfg, kind, now, mood):
@@ -181,7 +181,7 @@ def _decision(db, row, cfg, kind, now, mood):
 
 
 class Life:
-    """The only effects of the clock are log entries and new deadlines."""
+    """The clock asks outreach to evaluate eligible checks after its transaction."""
 
     def __init__(self, store, clock=time.time):
         self.store = store
@@ -191,6 +191,7 @@ class Life:
         self.review_models = ()
         self.draft_models = ()
         self.adapters = outreach.Adapters({})
+        self.routes = {}
 
     def settings(self, update=None):
         with self.store._transaction(write=update is not None) as db:
@@ -203,6 +204,8 @@ class Life:
             if cfg.mood_enabled and cfg.mood_model is not None and cfg.mood_model not in self.models:
                 raise UnknownModel
             plan = cfg.outreach
+            if not set(plan.deliver) <= self.routes.keys():
+                raise InvalidOutreach
             if plan.channels and (not set(plan.channels) <= self.adapters.endpoints.keys()
                                   or not set(plan.sources) <= self.adapters.readers.keys()
                                   or plan.model not in self.review_models
@@ -367,14 +370,16 @@ class Life:
     def checks(self, limit, before):
         with self.store._transaction() as db:
             rows = db.execute("""SELECT c.id,c.at,c.kind,c.outcome,c.reason,c.drive,c.settings_revision,
-                                        r.action,r.reason AS decision_reason,r.channel,r.signals,r.attempt_id
+                                        r.action,r.reason AS decision_reason,r.channel,r.signals,r.attempt_id,
+                                        d.state AS delivery, d.attempts
                                  FROM life_checks c LEFT JOIN contact_reviews r ON r.check_id=c.id
+                                 LEFT JOIN deliveries d ON d.check_id=c.id
                                  WHERE c.id<? ORDER BY c.id DESC LIMIT ?""",
                               (before, limit + 1)).fetchall()
             items = [dict(r) for r in rows[:limit]]
             for item in items:
                 item["signals"] = json.loads(item["signals"] or "{}")
-            return {"dry_run": True, "items": items, "has_more": len(rows) > limit}
+            return {"dry_run": not _read(db)[1].outreach.deliver, "items": items, "has_more": len(rows) > limit}
 
     def tick(self, reviews=None):
         """Claim and evaluate both clocks atomically. No network or tool callbacks."""

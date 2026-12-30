@@ -45,6 +45,7 @@ class Runtime:
         self.services = services
         store.services = services
         self.last_recall = None
+        self.delivery_ready = asyncio.Event()
         self.export_ready = asyncio.Event()
         self.mood_ready = asyncio.Event()
         self.writer = writer
@@ -64,10 +65,10 @@ class Runtime:
         call = partial(operation, *args, **kwargs)
         return await asyncio.get_running_loop().run_in_executor(self.writer, call)
 
-    async def submit(self, device, client_message_id, content, reply_to=None, attachment=None, replace=None):
+    async def submit(self, device, client_message_id, content, reply_to=None, attachment=None, replace=None, telegram=None):
         """One acceptance point for native and compatible gateway clients."""
         receipt, created = await self.write(
-            self.store.submit, device, client_message_id, content, reply_to, attachment, replace
+            self.store.submit, device, client_message_id, content, reply_to, attachment, replace, telegram
         )
         if created:
             self.notify()
@@ -153,6 +154,8 @@ class Runtime:
         committed = await self.write(
             self.store.complete, job["id"], job["attempt_id"], answer, export_delay=delay, sample=sample
         )
+        if committed:
+            self.delivery_ready.set()
         if committed and self.store.life.capture and self.services and self.services.mood_models:
             self.mood_ready.set()
 

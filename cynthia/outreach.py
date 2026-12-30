@@ -1,4 +1,4 @@
-"""Bounded, read-only contact reviews. Nothing here owns a delivery credential."""
+"""Bounded contact reviews and handoff to the private delivery queue. Nothing here owns a delivery credential."""
 
 import asyncio
 import json
@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from . import controls, initiative
+from . import controls, delivery, initiative
 from .integration import _block, _request
 
 if TYPE_CHECKING:
@@ -55,6 +55,7 @@ class Endpoint:
 
 class Options(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
+    deliver: list[Literal["cynthia","telegram"]] = Field(default_factory=list, max_length=2)
     channels: list[Channel] = Field(default_factory=list, max_length=4)
     private_channels: list[Channel] = Field(default_factory=lambda: ["cynthia"], max_length=4)
     sources: list[Source] = Field(default_factory=list, max_length=4)
@@ -65,6 +66,9 @@ class Options(BaseModel):
 
     @model_validator(mode="after")
     def validate_choices(self):
+        if self.deliver and (not self.draft_model or not set(self.deliver) <= set(self.channels)
+                             or len(set(self.deliver)) != len(self.deliver)):
+            raise ValueError("Delivery requires an allowed channel and draft model")
         if (len(set(self.channels)) != len(self.channels) or len(set(self.sources)) != len(self.sources)
                 or len(set(self.private_channels)) != len(self.private_channels)
                 or (self.channels and not self.model)):
@@ -305,6 +309,7 @@ def finish(life, job, signals, channel, reason, draft):
             reason = initiative.schedule(db, job, reason)
         if channel and draft:
             db.execute("UPDATE contact_drafts SET body=? WHERE check_id=?", (draft, job.check_id))
+            delivery.enqueue(life, db, job, channel, draft)
         if job.plan_id:
             db.execute("UPDATE followups SET state='completed',reason=? WHERE id=? AND state='claimed'",
                        (reason, job.plan_id))
@@ -330,3 +335,6 @@ async def evaluate(life, runtime, job):
         logging.getLogger(__name__).warning("Contact review unavailable (%s)", type(exc).__name__)
         channel, reason = None, "review_failed"
     await runtime.write(finish, life, job, signals, channel, reason, draft)
+    if channel and draft and channel in job.options.deliver:
+        runtime.notify()
+        runtime.delivery_ready.set()

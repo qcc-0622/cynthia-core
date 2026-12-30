@@ -9,6 +9,8 @@ from unittest.mock import patch
 
 import httpx
 
+from cynthia import delivery
+from cynthia.telegram import Telegram
 from cynthia.api import create_app
 from cynthia.gateway import Gateway
 from cynthia.integration import Services
@@ -78,6 +80,125 @@ class OutreachTests(unittest.IsolatedAsyncioTestCase):
         self.now += 1800
         await self.life.scan(self.rt)
         return (await self.client.get("/v1/life/checks")).json()["items"][0]
+
+    async def prepare_delivery(self, channel, handler=None):
+        bot = Telegram("99:fake_credentials", 101, transport=httpx.MockTransport(handler))
+        self.life.routes = {"telegram": bot.route, "cynthia": "owner:device-cynthia"}
+        self.cfg["outreach"].update(deliver=[channel], draft_model="demo")
+        await self.configure()
+        self.lab.responses = [{"channel": channel}, "晚上降温了，出门带件外套。"]
+        item = await self.scan()
+        self.assertEqual(item["delivery"], "sent" if channel == "cynthia" else "queued", item)
+        return bot
+
+    async def test_ccr_delivery_single_bubble_context_and_alert(self):
+        previous = self.rt.store.latest_usage()
+        await self.prepare_delivery("cynthia")
+        rows = (await self.client.get("/v1/messages", headers=TELE)).json()["messages"]
+        self.assertEqual(len(rows), 3)
+        msg = rows[-1]
+        self.assertEqual((msg["source"],msg["role"]), ("initiative:cynthia","assistant"))
+        self.assertEqual((await self.client.get("/v1/life/alerts")).json(),
+                         {"latest": {"id": msg["id"], "seq": msg["seq"]}})
+        self.assertEqual((await self.client.get("/v1/life/alerts", headers=TELE)).status_code, 403)
+        self.assertEqual(self.rt.store.latest_usage(), previous)
+        path = "/v1/turns/" + msg["turn_id"]
+        self.assertEqual((await self.client.get(path)).json()["input_ids"], [])
+        res = await self.client.post(path+"/regenerate", json=dict(request_id="retry",version=1))
+        self.assertEqual(res.status_code,409)
+        self.assertFalse((await self.client.get("/v1/life/initiative")).json()["drafts"])
+        res = await self.client.post("/v1/turns/"+self.tid+"/regenerate",
+                                     json=dict(request_id="earlier",version=1))
+        self.assertEqual(res.status_code,409)
+        await self.send("带了","2")
+        self.assertIsNone((await self.client.get("/v1/life/alerts")).json()["latest"])
+        self.assertIn(msg["content"],str(self.lab.calls[-1]))
+        (await self.client.delete(path+"?version=1")).raise_for_status()
+        self.assertIsNone((await self.client.get("/v1/life/alerts")).json()["latest"])
+
+    async def test_delivery_needs_both_permissions(self):
+        self.cfg["outreach"].update(deliver=["cynthia"],draft_model="demo")
+        with self.assertRaises(httpx.HTTPStatusError):
+            await self.configure()
+        self.life.routes["cynthia"] = "owner:device-cynthia"
+        del self.cfg["outreach"]["draft_model"]
+        with self.assertRaises(httpx.HTTPStatusError):
+            await self.configure()
+        self.cfg["outreach"].update(deliver=[],draft_model="demo")
+        await self.configure()
+        self.lab.responses = [{"channel":"cynthia"}, "不会发出的草稿"]
+        self.assertIsNone((await self.scan())["delivery"])
+        self.assertTrue((await self.client.get("/v1/life/initiative")).json()["drafts"])
+
+    async def test_telegram_waits_for_ack_and_respects_retry_after(self):
+        requests = []
+        def handle(req):
+            requests.append(json.loads(req.content))
+            if len(requests)==1:
+                return httpx.Response(429,json={"ok":False,"parameters":{"retry_after":30}})
+            return httpx.Response(200,json={"ok":True,"result":{
+                "chat":{"type":"private","id":101},"message_id":33}})
+        bot = await self.prepare_delivery("telegram",handle)
+        self.assertTrue(await delivery.dispatch(self.rt,bot))
+        self.assertFalse(await delivery.dispatch(self.rt,bot))
+        self.assertEqual(len((await self.client.get("/v1/messages")).json()["messages"]),2)
+        self.now += 30
+        self.assertTrue(await delivery.dispatch(self.rt,bot))
+        self.assertFalse(await delivery.dispatch(self.rt,bot))
+        rows = (await self.client.get("/v1/messages")).json()["messages"]
+        self.assertEqual(len(rows),3)
+        self.assertEqual(rows[-1]["source"],"initiative:telegram")
+        self.assertEqual(requests,[{"chat_id":101,"text":rows[-1]["content"]}]*2)
+        self.assertIsNone((await self.client.get("/v1/life/alerts")).json()["latest"])
+
+    async def test_telegram_expired_skips_delivery(self):
+        bot = await self.prepare_delivery("telegram")
+        self.now += 301
+        self.assertEqual(delivery.claim(self.rt.store,bot.route),{})
+        self.assertIsNone(delivery.claim(self.rt.store,bot.route))
+
+    async def test_telegram_change_permissions_before_dispatch(self):
+        bot = await self.prepare_delivery("telegram")
+        self.cfg["outreach"]["deliver"] = []
+        await self.configure()
+        self.assertEqual(delivery.claim(self.rt.store,bot.route),{})
+        self.assertTrue((await self.client.get("/v1/life/channels")).json()["dry_run"])
+
+    async def test_telegram_rate_limit_stops_after_three_attempts(self):
+        def limited(req):
+            return httpx.Response(429,json={"ok":False,"parameters":{"retry_after":10}})
+        bot = await self.prepare_delivery("telegram",limited)
+        for _ in range(3):
+            self.assertTrue(await delivery.dispatch(self.rt,bot))
+            self.now += 10
+        self.assertFalse(await delivery.dispatch(self.rt,bot))
+        check = (await self.client.get("/v1/life/checks")).json()["items"][0]
+        self.assertEqual((check["delivery"],check["attempts"]),("failed",3))
+
+    async def test_telegram_uncertain_never_retried(self):
+        def timeout(req):
+            raise httpx.ReadTimeout("ambiguous")
+        bot = await self.prepare_delivery("telegram",timeout)
+        self.assertTrue(await delivery.dispatch(self.rt,bot))
+        self.assertFalse(await delivery.dispatch(self.rt,bot))
+        check = (await self.client.get("/v1/life/checks")).json()["items"][0]
+        self.assertEqual((check["delivery"],check["attempts"]),("unknown",1))
+
+    async def test_telegram_new_input_cancels_queue(self):
+        bot = await self.prepare_delivery("telegram")
+        await self.send("已经回家了","2")
+        self.assertEqual(delivery.claim(self.rt.store,bot.route),{})
+        self.assertFalse(await delivery.dispatch(self.rt,bot))
+
+    async def test_restart_disarms_new_destination_and_does_not_replay(self):
+        bot = await self.prepare_delivery("telegram")
+        self.assertTrue(delivery.claim(self.rt.store,bot.route))
+        with self.rt.store._transaction(write=True) as db:
+            delivery.recover(db,{"telegram":"99:102"})
+        self.assertTrue(self.life.settings()["dry_run"])
+        self.assertFalse(await delivery.dispatch(self.rt,bot))
+        check = (await self.client.get("/v1/life/checks")).json()["items"][0]
+        self.assertEqual(check["delivery"],"unknown")
 
     def payload(self):
         return json.loads(self.lab.calls[-1]["messages"][0]["content"][0]["text"])

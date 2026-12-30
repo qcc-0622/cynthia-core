@@ -50,7 +50,8 @@ def gateway_reads():
     return router
 
 
-def mount_companion(host, *, path, bindings, owner, services, compat_clients=None, outreach=None):
+def mount_companion(host, *, path, bindings, owner, services, compat_clients=None, outreach=None,
+                    enable_ccr_delivery=False, telegram=None):
     """Mount before startup. One public listener, one chat worker, one life clock."""
     from gateway import auth, db
 
@@ -66,7 +67,8 @@ def mount_companion(host, *, path, bindings, owner, services, compat_clients=Non
     if getattr(host.state, "companion", None) is not None:
         raise ValueError("Companion already installed")
     companion = create_app(path, bindings, services=services, life_binding=owner,
-                           owner_reads=gateway_reads(), outreach=outreach)
+                           owner_reads=gateway_reads(), outreach=outreach,
+                           enable_ccr_delivery=enable_ccr_delivery, telegram=telegram)
     original = host.router.lifespan_context
 
     @asynccontextmanager

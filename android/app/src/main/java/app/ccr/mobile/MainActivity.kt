@@ -35,6 +35,10 @@ import kotlinx.coroutines.flow.collectLatest
 
 class MainActivity : ComponentActivity() {
     val state: CompanionState by viewModels()
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        if (intent.action == Alerts.OPEN) state.go(Screen.CHAT)
+    }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val bars = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.BLACK)
@@ -173,6 +177,13 @@ val LocalArt = staticCompositionLocalOf<ImageBitmap> { error("No art") }
         surface = Paper, onSurface = Ink, secondaryContainer = androidx.compose.ui.graphics.lerp(Paper, accent, .155f))
     val snackbar = remember { SnackbarHostState() }
     val lifecycle = LocalLifecycleOwner.current
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val latestSeq = s.lines.lastOrNull()?.seq
+    LaunchedEffect(lifecycle, s.api, s.page, latestSeq) {
+        if (!s.demo && s.page == Screen.CHAT && latestSeq != null) {
+            lifecycle.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { Alerts.seen(ctx,latestSeq) }
+        }
+    }
     LaunchedEffect(s.session, s.reconnect, lifecycle) {
         lifecycle.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { s.watch() }
     }

@@ -8,6 +8,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 from cynthia.api import create_app
+from cynthia.delivery import publish
 from tests.test_live import local_server
 
 
@@ -16,6 +17,13 @@ async def main():
         app = create_app(Path(tmp) / "mock.sqlite3",
                          {"demo-phone": "phone", "demo-other": "other"}, life_binding="phone")
         async with local_server(app) as server:
+            runtime = app.state.runtime
+
+            def welcome():
+                with runtime.store._transaction(write=True) as db:
+                    publish(runtime.store, db, "cynthia", "带件外套吧。")
+
+            await runtime.write(welcome)
             env = dict(os.environ, CCR_LOOPBACK_PORT=str(server.base_url.port))
             gradle = await asyncio.create_subprocess_exec(
                 "./gradlew", *sys.argv[1:], ":app:testDebugUnitTest",

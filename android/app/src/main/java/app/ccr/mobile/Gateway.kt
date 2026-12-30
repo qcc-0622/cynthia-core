@@ -52,8 +52,10 @@ fun Throwable.readable() = when (this) {
 data class Line(
     val id: String, val turn: String, val seq: Long, val mine: Boolean, val body: String,
     val version: Long, val summary: String = "", val time: String = "",
-    val replyTo: String = "", val attachment: Obj = empty
-)
+    val replyTo: String = "", val attachment: Obj = empty, val source: String = ""
+) {
+    val proactive get() = !mine && (source == "initiative:cynthia" || source == "initiative:telegram")
+}
 fun Line.day(zone: ZoneId): LocalDate? {
     if (time.isBlank()) return null
     return try { Instant.parse(time).atZone(zone).toLocalDate() }
@@ -62,10 +64,10 @@ fun Line.day(zone: ZoneId): LocalDate? {
 
 fun Obj.line() = Line(
     str("id"), str("turn_id"), long("seq"), str("role") == "user", str("content"),
-    long("version"), str("thinking_summary"), str("created_at"), str("reply_to"), obj("attachment")
+    long("version"), str("thinking_summary"), str("created_at"), str("reply_to"), obj("attachment"), str("source")
 )
 fun List<Line>.receipt(usage: Obj): Obj? {
-    val answer = lastOrNull { !it.mine } ?: return null
+    val answer = lastOrNull { !it.mine && !it.proactive } ?: return null
     return usage.takeIf { it.str("message_id") == answer.id && it.long("version") == answer.version }
 }
 

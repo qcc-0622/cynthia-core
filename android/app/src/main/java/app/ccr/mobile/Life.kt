@@ -159,7 +159,7 @@ private fun CompanionState.read(entry: Obj) {
             }
         }
         Screen.CONTACT -> {
-            Txt("仅自己可见  ·  演练中，不会外发",14,Muted,Modifier.padding(vertical=14.dp))
+            Txt(if (s.outreach.strings("deliver").isEmpty() || s.demo) "仅自己可见  ·  演练中，不会外发" else "已允许主动来信  ·  仅展示未投递的草稿",14,Muted,Modifier.padding(vertical=14.dp))
             val drafts = initiative.rows("drafts")
             if (drafts.isEmpty()) Problem(s,"life/initiative","当前没有有效草稿")
             drafts.forEach {
@@ -186,7 +186,16 @@ private fun CompanionState.read(entry: Obj) {
             Txt(item.whenText("at", if(s.demo) "HH:mm" else "MM/dd HH:mm"),14,Muted,Modifier.padding(horizontal=12.dp))
             Column {
                 Txt(item.str("action",item.str("kind")).readableWord()+"  "+channel(item.str("channel")),16)
-                Txt(item.str("reason").readableWord(),13,Muted)
+                val state = when (item.str("delivery")) {
+                    "sent" -> "已送出"
+                    "sending" -> "发送中"
+                    "queued" -> "等待发送"
+                    "failed" -> "发送失败"
+                    "skipped" -> "已取消"
+                    "unknown" -> "送达待核对，不会自动重发"
+                    else -> item.str("reason").readableWord()
+                }
+                Txt(state,13,Muted)
             }
         }
     }

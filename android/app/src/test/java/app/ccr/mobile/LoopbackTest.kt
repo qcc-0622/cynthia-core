@@ -24,8 +24,21 @@ class LoopbackTest {
         val other = Gateway("https://test.invalid", "demo-other", local)
         runBlocking {
             withTimeout(15000) {
+                val letter = phone.messages().rows("messages").single().line()
+                assertTrue(letter.proactive)
+                assertEquals(letter,other.messages().rows("messages").single().line())
+                val alert = phone.call("life/alerts").obj("latest")
+                assertEquals(letter.id,alert.str("id"))
+                assertEquals(letter.seq,alert.long("seq"))
+                assertEquals(setOf("id","seq"),alert.keys)
+                try {
+                    other.call("life/alerts")
+                    fail("The other channel must not read private alerts")
+                } catch (e: Status) { assertEquals(403,e.code) }
+                phone.call("turns/${letter.turn}?version=${letter.version}", "DELETE")
                 val start = phone.messages()
                 assertTrue(start.rows("messages").isEmpty())
+                assertTrue(phone.call("life/alerts").obj("latest").isEmpty())
                 val cfg = phone.call("life/settings")
                 val payload = buildJsonObject {
                     put("revision",cfg.long("revision"))

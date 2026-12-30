@@ -8,7 +8,7 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 from uuid import uuid4
 
-from . import context, controls, initiative, life, media, metrics, versions
+from . import context, controls, delivery, initiative, life, media, metrics, versions
 from .privacy import sensitive
 
 
@@ -152,7 +152,7 @@ class Store:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with closing(sqlite3.connect(self.path)) as db, db:
             version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version not in range(16):
+            if version not in range(17):
                 raise RuntimeError(f"Unsupported database version: {version}")
             if mode is not None and version:
                 stored = "mock" if version == 1 else db.execute(
@@ -210,7 +210,11 @@ class Store:
                 db.executescript(media.SCHEMA)
             if version < 15:
                 db.executescript(controls.SCHEMA)
+            if version < 16:
+                db.executescript(delivery.SCHEMA)
         with self._transaction(write=True) as db:
+            if db.execute("PRAGMA user_version").fetchone()[0] >= 16:
+                delivery.recover(db, self.life.routes)
             db.execute("UPDATE followups SET state='skipped',reason='interrupted' WHERE state='claimed'")
             db.execute("UPDATE contact_reviews SET action='wait',reason='interrupted' WHERE action='reviewing'")
             db.execute("UPDATE mood_jobs SET state='interrupted' WHERE state='running'")
@@ -245,7 +249,7 @@ class Store:
         db.execute("UPDATE events SET message_id=? WHERE id=?", (message_id, event_id))
 
     def submit(self, binding: str, client_message_id: str, content: str,
-               reply_to: str | None = None, attachment=None, replace=None) -> tuple[dict, bool]:
+               reply_to: str | None = None, attachment=None, replace=None, telegram=None) -> tuple[dict, bool]:
         with self._transaction(write=True) as db:
             row = db.execute(
                 """SELECT turn_id,content,reply_to FROM messages
@@ -285,6 +289,11 @@ class Store:
                     db.execute("INSERT INTO replacements VALUES (?,?,?)",
                                (turn_id, replace.turn_id, replace.version))
                 self.life.user_arrived(db)
+            if telegram:
+                route, offset = telegram
+                db.execute("INSERT OR IGNORE INTO telegram_inputs VALUES (?,?)", (turn_id,route))
+                db.execute("""INSERT INTO telegram_offsets VALUES (?,?) ON CONFLICT(route)
+                              DO UPDATE SET offset=MAX(offset,excluded.offset)""", (route,offset))
             receipt = db.execute(
                 """SELECT id AS message_id,seq,turn_id,'queued' AS state,event_id
                    FROM messages WHERE turn_id=? AND role='user'""", (turn_id,)
@@ -322,9 +331,9 @@ class Store:
     def _turn(db, turn_id):
         row = db.execute(
             """SELECT t.id,t.state,t.attempt_id,u.id AS input_id,a.id AS message_id,
-                      u.deleted,COALESCE(a.version,u.version) AS version,
+                      COALESCE(u.deleted,a.deleted) AS deleted,COALESCE(a.version,u.version) AS version,
                       r.state AS regeneration,t.memory_disabled,t.error_code
-               FROM turns t JOIN messages u ON u.turn_id=t.id AND u.role='user'
+               FROM turns t LEFT JOIN messages u ON u.turn_id=t.id AND u.role='user'
                LEFT JOIN messages a ON a.turn_id=t.id AND a.role='assistant'
                LEFT JOIN regenerations r ON r.attempt_id=t.attempt_id
                WHERE t.id=?""", (turn_id,)
@@ -335,7 +344,8 @@ class Store:
         result["memory_disabled"] = bool(result["memory_disabled"])
         if result.pop("deleted"):
             result["state"] = "deleted"
-        result["input_ids"] = [result.pop("input_id")]
+        input_id = result.pop("input_id")
+        result["input_ids"] = [input_id] if input_id else []
         return result
 
     def turn(self, turn_id: str) -> dict:
@@ -348,6 +358,8 @@ class Store:
             turn = self._turn(db, turn_id)
             if turn["state"] == "deleted":
                 raise NotFound
+            if not turn["input_ids"]:
+                raise StaleTurn
             prior = db.execute(
                 """SELECT attempt_id,base_version FROM regenerations
                    WHERE turn_id=? AND binding=? AND request_id=?""", (turn_id, binding, request_id)
@@ -357,7 +369,7 @@ class Store:
                     raise Conflict
                 return {"turn_id": turn_id, "attempt_id": prior["attempt_id"]}, False
             latest = db.execute(
-                """SELECT t.id FROM turns t JOIN messages u ON u.turn_id=t.id AND u.role='user'
+                """SELECT t.id FROM turns t JOIN messages u ON u.turn_id=t.id
                    WHERE u.deleted=0 ORDER BY t.ordinal DESC LIMIT 1"""
             ).fetchone()
             if (turn["state"] != "completed" or turn["version"] != version
@@ -519,6 +531,7 @@ class Store:
                 self._event(db, "message.updated", turn_id, answer_id)
             elif content is not None:
                 self._message(db, turn_id, "assistant", content, turn["input_ids"][0], "core")
+                delivery.queue_reply(db, turn_id, self.life.clock())
                 self.life.completed(db, turn_id)
                 if export_delay is not None and not turn["memory_disabled"]:
                     db.execute(

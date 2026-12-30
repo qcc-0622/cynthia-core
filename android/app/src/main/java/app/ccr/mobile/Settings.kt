@@ -93,7 +93,8 @@ import androidx.compose.foundation.text.KeyboardOptions
             Entry("网关连接",if (s.demo) "未连接" else "已配对",Lucide.Server) {s.go(Screen.CONNECT)}
             Heading("偏好设置")
             Entry("外观与字体","${s.size} sp",Lucide.ALargeSmall) {s.go(Screen.STYLE)}
-            Txt("CCR  0.4   ·   仅在前台同步对话",13,Muted,Modifier.padding(vertical=17.dp))
+            NotificationSettings(s)
+            Txt("CCR  0.5",13,Muted,Modifier.padding(vertical=17.dp))
         }
         Screen.STYLE -> Appearance(s)
         Screen.BUDGET -> BudgetPage(s)
@@ -107,7 +108,7 @@ import androidx.compose.foundation.text.KeyboardOptions
                 Entry("天气","只读",Lucide.Cloud)
                 Entry("日历","只读",Lucide.Calendar)
             } else {
-                val id = s.lines.lastOrNull { !it.mine }?.turn
+                val id = s.lines.lastOrNull { !it.mine && !it.proactive }?.turn
                 val path = "turns/$id/activity"
                 val tools = s.data(path).rows("tools")
                 if (tools.isEmpty()) Problem(s,path,"本轮没有工具调用")

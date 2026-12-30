@@ -69,6 +69,8 @@ import java.util.Locale
                             DateDivider(day.format(dayLabel), Modifier.padding(bottom = 9.dp))
                         }
                     }
+                    if (line.proactive) Txt("主动来信  ·  " + channel(line.source.substringAfter(':')),12,Accent,
+                        Modifier.padding(start=(s.avatars+10).dp,top=5.dp,bottom=3.dp))
                     Bubble(s, line, expanded[key] == true) { expanded[key] = expanded[key] != true }
                     notes[line.id]?.takeIf { s.settings.yes("show_notes") || !s.demo }?.let { note ->
                         Txt("♡  $note", 13, Accent, Modifier.padding(start = (s.avatars + 10).dp)

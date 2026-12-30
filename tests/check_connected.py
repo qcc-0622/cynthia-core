@@ -58,7 +58,7 @@ def local_endpoint(llm, requests):
     return app
 
 
-async def exercise(root, gateway_root, brain_root, llm, question, require_draft):
+async def exercise(root, gateway_root, brain_root, llm, question, require_draft, publish=False):
     gw = root / "site"
     gw.mkdir()
     check_ombre.isolate(brain_root, root)
@@ -104,7 +104,8 @@ async def exercise(root, gateway_root, brain_root, llm, question, require_draft)
             return [{"resolved": False, "review_at": event - 3600, "expires_at": event}]
 
         mount_companion(host, path=root / "core.db", bindings={"fixture": "phone"}, owner="phone",
-                        services=services, outreach=Adapters({"cynthia": Endpoint("phone", lambda: True)},
+                        services=services, enable_ccr_delivery=publish,
+                        outreach=Adapters({"cynthia": Endpoint("phone", lambda: True)},
                             readers={"calendar": calendar_reader(appointments), "memory": memory_reader(snapshot)}))
         await stack.enter_async_context(host.router.lifespan_context(host))
         client = await stack.enter_async_context(httpx.AsyncClient(base_url="http://local" + PREFIX,
@@ -113,7 +114,8 @@ async def exercise(root, gateway_root, brain_root, llm, question, require_draft)
         life = rt.store.life
         life.clock = lambda: now
         cfg = dict(keepalive_enabled=True, min_minutes=180, max_minutes=180, quiet_start=0, quiet_end=0,
-                   outreach=dict(channels=["cynthia"], sources=["calendar", "memory"], model=REF, draft_model=REF))
+                   outreach=dict(channels=["cynthia"], sources=["calendar", "memory"], model=REF,
+                                 draft_model=REF, deliver=["cynthia"] if publish else []))
         (await client.put("/v1/life/settings", json={"settings": cfg, "revision": 0})).raise_for_status()
         result = await client.post("/v1/messages", json={"client_message_id": "one",
                                     "content": question})
@@ -132,16 +134,25 @@ async def exercise(root, gateway_root, brain_root, llm, question, require_draft)
         report = (await client.get("/v1/life/checks")).json()["items"][0]
         previews = (await client.get("/v1/life/initiative")).json()
         print("Contact decision:", report["decision_reason"], flush=True)
-        if report["action"] == "wait" and not require_draft:
+        if report["action"] == "wait" and not require_draft and not publish:
             assert report["decision_reason"] in ("model_wait", "draft_withheld"), report
             assert not previews["drafts"] and len(rt.store.snapshot()["messages"]) == 2
             assert not rt.store.exports() and not rt.store.pending_usage()
             print("No draft retained. Model abstained or its draft was filtered.")
             return
-        assert report["action"] == "contact" and len(previews["drafts"]) == 1, report
+        assert report["action"] == "contact", report
         assert PERSONA in str(requests[-1]) and reply in requests[-1]["messages"][-2]["content"]
-        print("Private draft:", previews["drafts"][0]["body"], flush=True)
-        assert len(rt.store.snapshot()["messages"]) == 2 and not rt.store.exports()
+        messages = rt.store.snapshot()["messages"]
+        if publish:
+            assert report["delivery"] == "sent" and not previews["drafts"], report
+            assert len(messages) == 3 and messages[-1]["source"] == "initiative:cynthia"
+            alert = (await client.get("/v1/life/alerts")).json()["latest"]
+            assert alert == {key: messages[-1][key] for key in ("seq", "id")}
+            print("Isolated CCR delivery:", messages[-1]["content"], flush=True)
+        else:
+            assert len(previews["drafts"]) == 1 and len(messages) == 2
+            print("Private draft:", previews["drafts"][0]["body"], flush=True)
+        assert not rt.store.exports()
         assert [e["purpose"] for e in rt.store.usage()] == ["chat", "outreach", "draft"]
         daily = (await client.get("/v1/usage/daily")).raise_for_status().json()
         assert daily["draft_usage"]["today"]["messages"] == 1
@@ -159,7 +170,9 @@ if __name__ == "__main__":
     parser.add_argument("gateway_root", type=Path)
     parser.add_argument("brain_root", type=Path)
     parser.add_argument("weights", type=Path)
-    parser.add_argument("--require-draft", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--require-draft", action="store_true")
+    mode.add_argument("--require-ccr", action="store_true", help="Publish to the temporary CCR timeline only")
     parser.add_argument("--scenario", choices=["trip", "packing"], default="trip")
     opts = parser.parse_args()
     question = ("周六去哪里观星？已经有点期待啦。" if opts.scenario == "trip" else
@@ -171,7 +184,7 @@ if __name__ == "__main__":
     original = Path.cwd()
     with tempfile.TemporaryDirectory() as temp:
         try:
-            asyncio.run(exercise(Path(temp), gateway_root, brain_root, llm, question, opts.require_draft))
+            asyncio.run(exercise(Path(temp), gateway_root, brain_root, llm, question, opts.require_draft, opts.require_ccr))
         finally:
             os.chdir(original)
             llm.close()

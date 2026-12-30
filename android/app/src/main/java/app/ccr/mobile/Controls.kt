@@ -156,7 +156,7 @@ private fun Obj.update(settings: Obj) = buildJsonObject {
 @Composable fun MemoryControls(s: CompanionState) {
     val state=s.data("memory")
     val recall=s.data("controls/recall")
-    val last=s.lines.lastOrNull { !it.mine }
+    val last=s.lines.lastOrNull { !it.mine && !it.proactive }
     if(!s.demo && !state.yes("paused") && recall.str("turn_id")==last?.turn && recall.str("text").isNotBlank()) {
         Heading("本轮使用的记忆")
         Txt(recall.str("text"),15,Muted)
