@@ -85,6 +85,22 @@ class LoopbackTest {
                 val newTurn = phone.post("phone-2","停止测试").str("turn_id")
                 assertEquals("cancelled",phone.cancel(newTurn, "").str("state"))
                 assertTrue(other.messages().rows("messages").last().line().mine)
+                val file = buildJsonObject {
+                    put("name","test.txt")
+                    put("mime","text/plain")
+                    put("data","SGVsbG8=")
+                }
+                val upload = phone.post("attachment","文件测试",buildJsonObject {
+                    put("attachment",file)
+                    put("reply_to",restored.id)
+                })
+                val shared = other.messages().rows("messages").last { it.str("id")==upload.str("message_id") }.line()
+                assertEquals(restored.id,shared.replyTo)
+                assertEquals("test.txt",shared.attachment.str("name"))
+                assertFalse(shared.attachment.containsKey("data"))
+                assertEquals("SGVsbG8=",other.call("turns/${shared.turn}/attachment").str("data"))
+                val found = phone.call("messages/search","POST",buildJsonObject { put("q","文件测试") })
+                assertEquals(shared,found.rows("messages").single().line())
             }
         }
     }

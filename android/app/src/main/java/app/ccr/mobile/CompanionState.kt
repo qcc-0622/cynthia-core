@@ -17,8 +17,8 @@ enum class Screen(val label: String) {
     STYLE("外观与字体"), TOOLS("工具管理"), MEMORY("长期记忆"), CONNECT("网关连接")
 }
 val lifeTabs = listOf(Screen.TODAY, Screen.JOURNAL, Screen.LOG, Screen.PLANS)
-enum class Sheet { MOOD, USAGE, REPLIES }
-data class Pending(val id: String, val body: String)
+enum class Sheet { MOOD, USAGE, REPLIES, ACTIONS, SEARCH }
+data class Pending(val id: String, val body: String, val options: Obj)
 class CompanionState(app: Application) : AndroidViewModel(app) {
     private val vault = Vault(app)
     private val prefs = app.getSharedPreferences("look", Context.MODE_PRIVATE)
@@ -72,6 +72,12 @@ class CompanionState(app: Application) : AndroidViewModel(app) {
     var partial by mutableStateOf<Partial?>(null)
     var composing by mutableStateOf("")
     var pending by mutableStateOf<Pending?>(null)
+    var selected by mutableStateOf<Line?>(null)
+    var quote by mutableStateOf<Line?>(null)
+    var replacement by mutableStateOf<Line?>(null)
+    var upload by mutableStateOf<Obj?>(null)
+    var reading by mutableStateOf(false)
+    private val demoFiles = mutableMapOf<String,Obj>()
     var sending by mutableStateOf(false)
     var workingTurn by mutableStateOf("")
     var workingAttempt by mutableStateOf("")
@@ -131,7 +137,12 @@ class CompanionState(app: Application) : AndroidViewModel(app) {
         lines = emptyList()
         if (next == null) {
             sample.forEach { (path, obj) -> if (obj is Obj) content[path] = obj }
-            lines = sample.rows("messages").map { it.line() }
+            var turn = ""
+            lines = sample.rows("messages").mapIndexed { i, obj ->
+                val msg = obj.line()
+                if (msg.mine) turn = msg.id
+                msg.copy(turn=turn, seq=(i+1).toLong(), version=1)
+            }
         }
         article = ""
         composing = ""
@@ -148,6 +159,12 @@ class CompanionState(app: Application) : AndroidViewModel(app) {
         more = false
         partial = null
         pending = null
+        selected = null
+        quote = null
+        replacement = null
+        upload = null
+        reading = false
+        demoFiles.clear()
         loadingOlder = false
         saving = false
         sending = false
@@ -385,11 +402,66 @@ class CompanionState(app: Application) : AndroidViewModel(app) {
         content.remove(path)
     }
 
+    fun actions(line: Line) {
+        selected = line
+        sheet = Sheet.ACTIONS
+    }
+
+    fun clearDraft() {
+        upload = null
+        quote = null
+        replacement = null
+    }
+
+    fun remove(line: Line) {
+        if (!canAct || line !in lines) return
+        sheet = null
+        val gate = api
+        val current = lines.lastOrNull { it.turn == line.turn } ?: return
+        if (gate == null) {
+            if (current == lines.lastOrNull()) demoReplies = emptyList()
+            lines = lines.filterNot { it.turn == line.turn }
+            demoFiles.remove(line.turn)
+            return
+        }
+        editing = true
+        scope.launch {
+            try {
+                gate.call("turns/${line.turn}?version=${current.version}", "DELETE")
+                lines = lines.filterNot { it.turn == line.turn }
+                invalidateInitiative()
+                refreshCompanion()
+            } catch (e: Exception) {
+                ensureActive()
+                tell(e.readable())
+                reconnect++
+            } finally { if (isActive) editing=false }
+        }
+    }
+
+    suspend fun file(line: Line) = api?.call("turns/${line.turn}/attachment") ?: demoFiles.getValue(line.turn)
+
     fun send() {
-        val text = composing.trim()
+        if (reading) return
+        val text = composing.trim().ifEmpty { if (upload != null) "请看看这份附件。" else "" }
         if (!canAct || text.isEmpty()) return
         if (text.length > 16384) return tell("每条消息最多 16384 个字符")
-        val entry = pending?.takeIf { it.body == text } ?: Pending(UUID.randomUUID().toString(), text)
+        val edit = replacement
+        val file = upload
+        val ref = quote
+        val options = buildJsonObject {
+            if (file != null) put("attachment", file)
+            if (ref != null) put("reply_to",ref.id)
+            if (edit != null) put("replace",buildJsonObject {
+                put("turn_id",edit.turn)
+                put("version",edit.version)
+            })
+        }
+        val entry = pending?.takeIf { it.body == text && it.options == options }
+            ?: Pending(UUID.randomUUID().toString(), text, options)
+        fun outgoing(id: String, turn: String, seq: Long) = Line(id, turn, seq, true, text, 1,
+            replyTo=ref?.id.orEmpty(), attachment=file?.let { Obj(it - "data") } ?: empty)
+        val original = composing
         pending = entry
         sending = true
         val gate = api
@@ -398,24 +470,32 @@ class CompanionState(app: Application) : AndroidViewModel(app) {
                 if (gate == null) {
                     demoReplies = emptyList()
                     composing = ""
-                    lines = lines + Line(entry.id, "", 0, true, text, 1)
+                    if (edit != null) {
+                        lines = lines.filterNot { it.turn == edit.turn }
+                        demoFiles.remove(edit.turn)
+                    }
+                    if (file != null) demoFiles[entry.id] = file
+                    clearDraft()
+                    lines = lines + outgoing(entry.id, entry.id, (lines.lastOrNull()?.seq ?: 0)+1)
                     delay(550)
                     val reply = when {
                         "花" in text -> "那就放在窗边吧，早上的光正好。"
                         "晚安" in text -> "晚安，明早见。"
                         else -> "收到啦。这是离线体验，连接网关就能和我继续聊了。"
                     }
-                    lines = lines + Line("a" + entry.id, "", 0, false, reply, 1, "这条回复来自本机演示。")
+                    lines = lines + Line("a" + entry.id, entry.id, lines.last().seq+1, false, reply, 1, "这条回复来自本机演示。")
                 } else {
-                    val receipt = gate.post(entry.id, text)
-                    if (composing.trim() == text) composing = ""
+                    val receipt = gate.post(entry.id, text, options)
+                    if (composing == original) composing = ""
+                    clearDraft()
+                    if (edit != null) lines = lines.filterNot { it.turn == edit.turn }
                     val turn = receipt.str("turn_id")
                     if (lines.none { it.turn == turn && !it.mine } && workingTurn.isBlank()) {
                         workingTurn = turn
                         workingAttempt = ""
                     }
                     if (lines.none { it.id == receipt.str("message_id") }) {
-                        lines = lines + Line(receipt.str("message_id"), turn, receipt.long("seq"), true, text, 1)
+                        lines = lines + outgoing(receipt.str("message_id"), turn, receipt.long("seq"))
                     }
                     // Keep the current stream and earlier pages when the POST succeeds.
                     if (workingTurn == turn) {

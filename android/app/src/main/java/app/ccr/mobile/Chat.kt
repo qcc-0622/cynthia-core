@@ -30,6 +30,7 @@ import java.util.Locale
 
 @Composable fun ColumnScope.Chat(s: CompanionState, keyboard: Boolean) {
     val state = rememberLazyListState()
+    val pick = rememberPicker(s)
     val last = s.latest
     val notes = s.data("life/mood").rows("notes").associate { it.str("message_id") to it.str("label") }
     val history = s.lines.asReversed()
@@ -99,6 +100,7 @@ import java.util.Locale
             }
         }
     }
+    DraftExtras(s)
     Composer(s, keyboard)
     if (s.plus) {
         val actions = listOf(
@@ -110,7 +112,7 @@ import java.util.Locale
                 group.forEach { (icon, label, route) ->
                     Column(Modifier.weight(1f).clickable {
                         focus.clearFocus()
-                        if (route != null) s.go(route) else s.tell("当前文字接口未开放附件上传")
+                        if (route != null) s.go(route) else { s.plus=false; pick(label) }
                     }, horizontalAlignment = Alignment.CenterHorizontally) {
                         Box(Modifier.size(48.dp).background(Blush, RoundedCornerShape(15.dp)), Alignment.Center) {
                             Icon(icon, label, Modifier.size(21.dp))
@@ -150,7 +152,16 @@ private val dayLabel = DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日  EEEE",
                 val decorated = Modifier.clip(shape).background(if (mine) Blush else Color.White.copy(alpha=.72f))
                     .then(if (!mine) Modifier.border(.75.dp, Accent.copy(alpha=.35f), shape) else Modifier)
                 Box(decorated.padding(horizontal=11.dp, vertical=5.dp)) {
-                    SelectionContainer { Txt(line.body, s.size) }
+                    Column(Modifier.combinedClickable(
+                        onClickLabel="消息操作", onClick={ s.actions(line) }, onLongClick={ s.actions(line) }
+                    )) {
+                        if (mine && line.replyTo.isNotEmpty()) {
+                            val ref = s.lines.find { it.id == line.replyTo }
+                            Txt("↳  " + (ref?.body ?: "引用的消息未载入或已删除"),13,Muted,lines=2)
+                        }
+                        if (line.attachment.isNotEmpty()) Txt("▧  " + line.attachment.str("name"),14,Accent,lines=1)
+                        Txt(line.body, s.size)
+                    }
                 }
                 if (line.summary.isNotBlank()) {
                     Icon(Lucide.Sparkle, if (open) "收起思考摘要" else "展开思考摘要",
@@ -191,7 +202,7 @@ private val dayLabel = DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日  EEEE",
     }
     val buttons: @Composable () -> Unit = {
         Glyph(Lucide.Mic, "语音输入") { s.tell("可使用系统键盘的语音输入") }
-        val hasText = s.composing.isNotBlank()
+        val hasText = s.composing.isNotBlank() || s.upload != null
         val busy = s.busy
         Box(Modifier.padding(end=5.dp).size(37.dp).clip(CircleShape).background(Accent)
             .clickable {

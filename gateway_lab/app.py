@@ -23,6 +23,17 @@ class Text(Strict):
     text: str = Field(min_length=1)
 
 
+class ImageSource(Strict):
+    type: Literal["base64"]
+    media_type: Literal["image/jpeg"]
+    data: str = Field(min_length=1, max_length=174764, pattern=r"^[a-zA-Z0-9+/]+={0,2}$")
+
+
+class Image(Strict):
+    type: Literal["image"]
+    source: ImageSource
+
+
 class Use(Strict):
     type: Literal["tool_use"]
     id: Identifier
@@ -38,7 +49,7 @@ class Output(Strict):
 
 class Message(Strict):
     role: Literal["user", "assistant"]
-    content: list[Text | Use | Output] = Field(min_length=1)
+    content: list[Text | Use | Output | Image] = Field(min_length=1)
 
 
 class Inference(Strict):
@@ -77,13 +88,17 @@ class Inference(Strict):
                     steps += 1
         # Every non-text block in a continuation is checked against the prior
         # grant and result in Ledger.admit, including the original frozen prefix.
-        if not steps and any(not isinstance(b, Text) for m in self.messages for b in m.content):
+        images = [i for i,m in enumerate(self.messages) for b in m.content if isinstance(b, Image)]
+        if images and (self.purpose != "chat" or images != [len(self.messages)-1-2*steps]):
+            raise HTTPException(422)
+        if not steps and any(not isinstance(b, (Text, Image)) for m in self.messages for b in m.content):
             raise HTTPException(422)
         return steps
 
 
 class Reply(Strict):
     receipt: Receipt
+    thinking_summary: str | None = Field(default=None, max_length=2048)
     text: str = Field(default="", max_length=32768)
     tool: ToolRequest | None = None
 
@@ -155,7 +170,7 @@ def create_gateway(path, *, token, models, infer, readers=None, mcp=None, summar
 
     @app.post("/internal/v1/inferences")
     async def inference(request: Request):
-        body = await parse(request, Inference, 256 * 1024)
+        body = await parse(request, Inference, (512 if request.headers.get("X-CCR-Media") == "jpeg" else 256) * 1024)
         step = body.check(models, await available() if body.tool_names else set())
         payload = body.model_dump()
         try:
@@ -217,6 +232,8 @@ def create_gateway(path, *, token, models, infer, readers=None, mcp=None, summar
             wire += frame("text.delta", {"attempt_id": body.attempt_id, "text": text})
         if tool:
             wire += frame("tool.request", tool.model_dump())
+        if body.purpose == "chat" and receipt["stop"] == "end_turn" and text and reply.thinking_summary:
+            receipt["thinking_summary"] = reply.thinking_summary
         wire += frame("inference.completed", receipt)
         return wire
 

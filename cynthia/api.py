@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from . import initiative
+from . import initiative, media
 from .integration import Services
 from .life import InvalidOutreach, SettingsChanged, SettingsUpdate, UnknownModel
 from .outreach import Adapters
@@ -30,6 +30,8 @@ class Message(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     client_message_id: str = Field(min_length=1, max_length=128)
     content: str = Field(min_length=1, max_length=16384)
+    attachment: media.Attachment | None = None
+    replace: media.Replacement | None = None
     reply_to: str | None = Field(default=None, min_length=1, max_length=128)
 
     @field_validator("client_message_id", "content", "reply_to")
@@ -40,6 +42,12 @@ class Message(BaseModel):
                 raise ValueError("Empty text")
             value.encode("utf-8")
         return value
+
+
+class Search(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    q: str = Field(min_length=1, max_length=128)
+    before_seq: int = Field(default=MAX_SEQ, ge=1, le=MAX_SEQ)
 
 
 class Regenerate(BaseModel):
@@ -213,11 +221,24 @@ def create_app(db_path: Path, bindings: dict[str, str], *, model: Model | None =
     @app.post("/v1/messages")
     async def submit(message: Message, response: Response, device: str = Depends(binding)):
         receipt, created = await app.state.runtime.submit(
-            device, message.client_message_id, message.content, message.reply_to
+            device, message.client_message_id, message.content, message.reply_to, message.attachment, message.replace
         )
         if created:
             response.status_code = 202
         return receipt
+
+    @app.get("/v1/turns/{turn_id}/attachment")
+    def attachment(turn_id: str, _=Depends(binding)):
+        import base64
+        item = store.attachment(turn_id)
+        item["data"] = base64.b64encode(item["data"]).decode("ascii")
+        return JSONResponse(item, headers={"Cache-Control": "no-store"})
+
+    @app.post("/v1/messages/search")
+    def search(body: Search, _=Depends(binding)):
+        if not body.q.strip():
+            raise HTTPException(422)
+        return JSONResponse(store.search(body.q.strip(), body.before_seq, 30), headers={"Cache-Control": "no-store"})
 
     @app.get("/v1/messages")
     def snapshot(before_seq: int | None = Query(None, ge=1, le=MAX_SEQ),

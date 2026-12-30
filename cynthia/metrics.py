@@ -25,6 +25,7 @@ class Sample:
     attempt_id: str
     elapsed_ms: float
     window_limit: int
+    note: str = ""
 
 
 def record(db, turn_id, sample):

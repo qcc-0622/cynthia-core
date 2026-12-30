@@ -154,6 +154,23 @@ class ScreenTest : ScreenFixture() {
         assertEquals(11, s.lines.size)
         assertNull(s.latest)
         assertTrue(s.lines.last().body.contains("窗边"))
+        press(view,"我的花开啦")
+        assertEquals(Sheet.ACTIONS, s.sheet)
+        val actions = WindowInspector.getGlobalWindowViews().last { it !== view && it.width > 0 }
+        getNode(actions,"编辑重发")
+        capture(view,"CHAT_ACTIONS")
+        capture(actions,"SHEET_ACTIONS")
+        press(actions,"引用回复")
+        assertEquals("我的花开啦",s.quote?.body)
+        s.composing = "明天再看"
+        settle()
+        capture(view,"QUOTE")
+        press(view,"发送")
+        settle(800)
+        assertEquals(s.lines[9].id,s.lines[11].replyTo)
+        s.remove(s.lines.last())
+        settle()
+        assertEquals(11,s.lines.size)
         controller.pause().stop().destroy()
     }
 }

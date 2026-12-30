@@ -62,10 +62,10 @@ class Runtime:
         call = partial(operation, *args, **kwargs)
         return await asyncio.get_running_loop().run_in_executor(self.writer, call)
 
-    async def submit(self, device, client_message_id, content, reply_to=None):
+    async def submit(self, device, client_message_id, content, reply_to=None, attachment=None, replace=None):
         """One acceptance point for native and compatible gateway clients."""
         receipt, created = await self.write(
-            self.store.submit, device, client_message_id, content, reply_to
+            self.store.submit, device, client_message_id, content, reply_to, attachment, replace
         )
         if created:
             self.notify()
@@ -175,7 +175,7 @@ class Runtime:
                 else:
                     elapsed = (time.monotonic() - started) * 1000
                     await self.write(self.store.settle_usage, event, first_delta_ms=first_delta_ms)
-                    return tool, Sample(event["attempt_id"], elapsed, services.window.limit)
+                    return tool, Sample(event["attempt_id"], elapsed, services.window.limit, event.get("thinking_summary", ""))
         except Incomplete as exc:
             await self.write(self.store.settle_usage, exc.receipt, first_delta_ms=first_delta_ms)
             raise

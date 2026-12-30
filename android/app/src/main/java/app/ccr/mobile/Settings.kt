@@ -92,7 +92,7 @@ import androidx.compose.foundation.text.KeyboardOptions
             Entry("网关连接",if (s.demo) "未连接" else "已配对",Lucide.Server) {s.go(Screen.CONNECT)}
             Heading("偏好设置")
             Entry("外观与字体","${s.size} sp",Lucide.ALargeSmall) {s.go(Screen.STYLE)}
-            Txt("CCR  0.2   ·   仅在前台同步对话",13,Muted,Modifier.padding(vertical=17.dp))
+            Txt("CCR  0.3   ·   仅在前台同步对话",13,Muted,Modifier.padding(vertical=17.dp))
         }
         Screen.STYLE -> Appearance(s)
         Screen.TOOLS -> {

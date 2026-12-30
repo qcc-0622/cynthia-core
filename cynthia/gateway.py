@@ -52,6 +52,7 @@ class Charge(BaseModel):
 
 
 class Receipt(Charge):
+    thinking_summary: str | None = Field(default=None, max_length=2048)
     charges: list[Charge] | None = Field(default=None, min_length=1, max_length=3)
 
     @model_validator(mode="after")
@@ -138,7 +139,8 @@ class Gateway:
         tool = None
         try:
             async with self.client.stream(
-                "POST", _PATH, json=payload, headers={"Accept": "text/event-stream"},
+                "POST", _PATH, json=payload, headers={"Accept": "text/event-stream", **({"X-CCR-Media": "jpeg"} if any(
+                    b.get("type") == "image" for m in payload.get("messages", []) for b in m["content"]) else {})},
                 follow_redirects=False,
             ) as response:
                 media = response.headers.get("content-type", "").partition(";")[0]

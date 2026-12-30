@@ -284,3 +284,10 @@ model_wait 表示模型决定暂不联系。channel_rejected 表示选择超出�
 ```
 
 due 使用 Unix 秒。可查看最近 40 条计划。状态有 pending、claimed、completed、cancelled、expired 和 skipped。result_id 对应后续检查记录，completed 表示已完成复查。
+
+## CCR 0.3 · 消息操作与附件
+
+- POST /v1/messages 的扩展字段均可省略。示例 `{"client_message_id":"doc-1","content":"看看这个","attachment":{"name":"a.txt","mime":"text/plain","data":"SGVsbG8="}}`。每轮一份 JPEG（最多 128 KiB，长边最多 1600 像素）或 UTF-8 纯文本（最多 24 KiB），data 为标准 Base64。附件保存在 Core 数据库内，消息列表和事件只返回名称与类型。绑定设备按需 GET /v1/turns/{turn_id}/attachment。整轮删除时同时删除附件。原附件仅参与本轮及改答，不单独传入记忆或历史摘要，模型的回复本身仍可能提及文件内容。
+- 可用 reply_to 指定引用消息 ID，当前轮引用节选最多 2048 字。编辑重发提供新 client_message_id 及 `"replace":{"turn_id":"原轮次编号","version":1}`。只允许替换最新且未在生成的轮次。旧问答和所有旧版本在新消息入队的同一事务删除。新推理失败不会恢复原文本。已完成的写入及计费不撤销。冲突返回 409，重复提交同一请求返回同一编号。
+- POST /v1/messages/search 示例 `{"q":"面试","before_seq":120}`。按消息序号倒序，before_seq 可省，返回 messages 和 has_more，每页 30 条。只搜索可见消息正文。
+- 公开摘要为可选 thinking_summary 字段。内部网关仅转发供应商明确提供的公开摘要（例如 OpenAI 兼容增量 reasoning_summary），最多 2048 字。Core 将它与最终回复版本绑定，切换版本恢复对应摘要，整轮删除同时清除。缺少摘要就不显示星标。没有从原始思维链或聊天滚动摘要提取文字。

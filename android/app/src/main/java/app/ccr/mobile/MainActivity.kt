@@ -221,6 +221,8 @@ val LocalArt = staticCompositionLocalOf<ImageBitmap> { error("No art") }
                                     Sheet.MOOD -> MoodSheet(s)
                                     Sheet.USAGE -> UsageSheet(s)
                                     Sheet.REPLIES -> ReplyOptions(s)
+                                    Sheet.ACTIONS -> MessageActions(s)
+                                    Sheet.SEARCH -> SearchMessages(s)
                                 }
                             }
                         }

@@ -45,6 +45,11 @@ def request_body(payload, protocol, model):
             continue
         text = "\n".join(b["text"] for b in blocks if b["type"] == "text")
         message = {"role": m["role"], "content": text or None}
+        if any(b["type"] == "image" for b in blocks):
+            message["content"] = [
+                {"type":"image_url","image_url":{"url":"data:image/jpeg;base64," + b["source"]["data"]}}
+                if b["type"] == "image" else b for b in blocks
+            ]
         block = blocks[-1]
         if block["type"] == "tool_use":
             message["tool_calls"] = [{"id": block["id"], "type": "function", "function": {
@@ -72,6 +77,7 @@ class Stream:
         self.model = model
         self.message_id = self.stop = self.call = self.block = None
         self.fragments = []
+        self.public_note = ""
         self.index = 0
         self.usage = {}
         self.done = False
@@ -101,6 +107,9 @@ class Stream:
         delta = choice["delta"]
         require(delta.get("role", "assistant") == "assistant" and not delta.get("function_call")
                 and not delta.get("refusal"))
+        # Only a provider's public summary, never raw thinking/reasoning fields.
+        if isinstance(delta.get("reasoning_summary"), str):
+            self.public_note = (self.public_note + delta["reasoning_summary"])[:2048]
         text = delta.get("content")
         require(not text or self.call is None)
         if calls := delta.get("tool_calls"):
@@ -224,7 +233,10 @@ class StreamProvider:
         receipt = dict(attempt_id=payload["attempt_id"], upstream=self.upstream,
                        model=self.model, stop=state.stop, billing="settled", **counts,
                        unit=self.price.unit, amount_micros=self.price.micros(counts))
-        yield {"text": "".join(parts), "receipt": receipt, "tool": tool}
+        result = {"text": "".join(parts), "receipt": receipt, "tool": tool}
+        if state.public_note and payload["purpose"] == "chat" and not tool:
+            result["thinking_summary"] = state.public_note
+        yield result
 
     async def __call__(self, payload):
         async for item in self.stream(payload):

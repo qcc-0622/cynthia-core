@@ -8,7 +8,7 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 from uuid import uuid4
 
-from . import context, initiative, life, metrics, versions
+from . import context, initiative, life, media, metrics, versions
 from .privacy import sensitive
 
 
@@ -151,7 +151,7 @@ class Store:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with closing(sqlite3.connect(self.path)) as db, db:
             version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version not in range(14):
+            if version not in range(15):
                 raise RuntimeError(f"Unsupported database version: {version}")
             if mode is not None and version:
                 stored = "mock" if version == 1 else db.execute(
@@ -205,6 +205,8 @@ class Store:
                 db.executescript(outreach.SCHEMA)
             if version < 13:
                 db.executescript(initiative.SCHEMA)
+            if version < 14:
+                db.executescript(media.SCHEMA)
         with self._transaction(write=True) as db:
             db.execute("UPDATE followups SET state='skipped',reason='interrupted' WHERE state='claimed'")
             db.execute("UPDATE contact_reviews SET action='wait',reason='interrupted' WHERE action='reviewing'")
@@ -240,7 +242,7 @@ class Store:
         db.execute("UPDATE events SET message_id=? WHERE id=?", (message_id, event_id))
 
     def submit(self, binding: str, client_message_id: str, content: str,
-               reply_to: str | None = None) -> tuple[dict, bool]:
+               reply_to: str | None = None, attachment=None, replace=None) -> tuple[dict, bool]:
         with self._transaction(write=True) as db:
             row = db.execute(
                 """SELECT turn_id,content,reply_to FROM messages
@@ -250,7 +252,18 @@ class Store:
                 if (row["content"], row["reply_to"]) != (content, reply_to):
                     raise Conflict
                 turn_id = row["turn_id"]
+                old = db.execute("SELECT name,mime,data FROM attachments WHERE turn_id=?", (turn_id,)).fetchone()
+                prior = db.execute("SELECT original,version FROM replacements WHERE turn_id=?", (turn_id,)).fetchone()
+                if ((tuple(old) if old else None) != ((attachment.name, attachment.mime, attachment.raw()) if attachment else None)
+                        or (tuple(prior) if prior else None) != ((replace.turn_id, replace.version) if replace else None)):
+                    raise Conflict
             else:
+                if replace:
+                    latest = db.execute("""SELECT turn_id FROM messages WHERE role='user' AND deleted=0
+                                           ORDER BY seq DESC LIMIT 1""").fetchone()
+                    if not latest or latest[0] != replace.turn_id:
+                        raise StaleTurn
+                    self._erase(db, replace.turn_id, replace.version)
                 if reply_to is not None and not db.execute(
                     "SELECT 1 FROM messages WHERE id=? AND deleted=0", (reply_to,)
                 ).fetchone():
@@ -259,15 +272,35 @@ class Store:
                 db.execute(
                     """INSERT INTO turns(id,state,memory_disabled)
                        SELECT ?,'queued',memory_paused OR ? FROM deployment""",
-                    (turn_id, sensitive(content)),
+                    (turn_id, attachment is not None or sensitive(content)),
                 )
                 self._message(db, turn_id, "user", content, reply_to, binding, client_message_id)
+                if attachment:
+                    db.execute("INSERT INTO attachments VALUES (?,?,?,?)",
+                               (turn_id, attachment.name, attachment.mime, attachment.raw()))
+                if replace:
+                    db.execute("INSERT INTO replacements VALUES (?,?,?)",
+                               (turn_id, replace.turn_id, replace.version))
                 self.life.user_arrived(db)
             receipt = db.execute(
                 """SELECT id AS message_id,seq,turn_id,'queued' AS state,event_id
                    FROM messages WHERE turn_id=? AND role='user'""", (turn_id,)
             ).fetchone()
             return dict(receipt), row is None
+
+    def attachment(self, turn_id):
+        with self._transaction() as db:
+            row = db.execute("SELECT * FROM attachments WHERE turn_id=?", (turn_id,)).fetchone()
+            if not row:
+                raise NotFound
+            return dict(row)
+
+    def search(self, query, before, limit):
+        with self._transaction() as db:
+            rows = db.execute(f"""SELECT {_MESSAGE} FROM messages WHERE deleted=0 AND seq<?
+                                 AND instr(lower(content),lower(?))>0 ORDER BY seq DESC LIMIT ?""",
+                              (before, query, limit + 1)).fetchall()
+            return dict(messages=[media.decorate(db, dict(r)) for r in rows[:limit]], has_more=len(rows)>limit)
 
     def snapshot(self, before_seq: int | None = None, limit: int = 40) -> dict:
         with self._transaction() as db:
@@ -279,7 +312,7 @@ class Store:
                 f"SELECT {_MESSAGE} FROM messages WHERE deleted=0 AND seq<=? ORDER BY seq DESC LIMIT ?",
                 (upper, limit + 1),
             ).fetchall()
-            return dict(messages=[dict(row) for row in reversed(rows[:limit])],
+            return dict(messages=[media.decorate(db, dict(row)) for row in reversed(rows[:limit])],
                         has_more=len(rows) > limit, cursor=cursor, revision=revision)
 
     @staticmethod
@@ -376,22 +409,29 @@ class Store:
                 raise NotFound
             answer_id = versions.replace_answer(db, turn_id, row["content"], delay)
             metrics.reselect(db, turn_id, target)
+            db.execute("""INSERT INTO answer_notes SELECT turn_id,?,note FROM answer_notes
+                          WHERE turn_id=? AND version=?""", (version + 1, turn_id, target))
             self._event(db, "message.updated", turn_id, answer_id)
             return self._turn(db, turn_id)
 
     def delete_turn(self, turn_id: str, version: int):
         with self._transaction(write=True) as db:
-            turn = self._turn(db, turn_id)
-            if turn["state"] == "deleted":
-                return turn
-            self._check_change(db, turn, version)
-            initiative.invalidate(db, "deleted")
-            db.execute("DELETE FROM mood_contacts WHERE ordinal=(SELECT ordinal FROM turns WHERE id=?)",
-                       (turn_id,))
-            db.execute("DELETE FROM answer_metrics WHERE turn_id=?", (turn_id,))
-            for row in versions.erase_turn(db, turn_id):
-                self._event(db, "message.deleted", turn_id, row["id"])
-            return self._turn(db, turn_id)
+            return self._erase(db, turn_id, version)
+
+    def _erase(self, db, turn_id, version):
+        turn = self._turn(db, turn_id)
+        if turn["state"] == "deleted":
+            return turn
+        self._check_change(db, turn, version)
+        db.execute("DELETE FROM attachments WHERE turn_id=?", (turn_id,))
+        db.execute("DELETE FROM answer_notes WHERE turn_id=?", (turn_id,))
+        initiative.invalidate(db, "deleted")
+        db.execute("DELETE FROM mood_contacts WHERE ordinal=(SELECT ordinal FROM turns WHERE id=?)",
+                   (turn_id,))
+        db.execute("DELETE FROM answer_metrics WHERE turn_id=?", (turn_id,))
+        for row in versions.erase_turn(db, turn_id):
+            self._event(db, "message.deleted", turn_id, row["id"])
+        return self._turn(db, turn_id)
 
     def claim(self) -> dict | None:
         with self._transaction(write=True) as db:
@@ -428,7 +468,7 @@ class Store:
             ).fetchone()
             return dict(id=turn_id, attempt_id=attempt_id, run_id=regeneration or turn_id,
                         messages=messages, summary=context.excerpts(older), recent=recent, older=older,
-                        cached=dict(cached) if cached else None,
+                        extras=media.context_blocks(db, turn_id), cached=dict(cached) if cached else None,
                         edits=db.execute("SELECT edits FROM deployment").fetchone()[0])
 
     def _finish(self, db, turn_id, state):
@@ -484,6 +524,9 @@ class Store:
                     )
             if sample is not None:
                 metrics.record(db, turn_id, sample)
+                if sample.note and not sensitive(sample.note):
+                    db.execute("""INSERT INTO answer_notes SELECT turn_id,version,? FROM messages
+                                  WHERE turn_id=? AND role='assistant'""", (sample.note, turn_id))
             self._finish(db, turn_id, "completed" if content is not None else "failed")
             return True
 
@@ -815,6 +858,8 @@ class Store:
                     if data.pop("deleted"):
                         kind = "message.deleted"
                         data = {key: data[key] for key in ("id", "seq", "turn_id", "version")}
+                    else:
+                        media.decorate(db, data)
                 else:
                     data = {"turn_id": turn_id, "attempt_id": attempt_id}
                     if kind == "turn.completed":

@@ -51,7 +51,8 @@ fun Throwable.readable() = when (this) {
 
 data class Line(
     val id: String, val turn: String, val seq: Long, val mine: Boolean, val body: String,
-    val version: Long, val summary: String = "", val time: String = ""
+    val version: Long, val summary: String = "", val time: String = "",
+    val replyTo: String = "", val attachment: Obj = empty
 )
 fun Line.day(zone: ZoneId): LocalDate? {
     if (time.isBlank()) return null
@@ -61,7 +62,7 @@ fun Line.day(zone: ZoneId): LocalDate? {
 
 fun Obj.line() = Line(
     str("id"), str("turn_id"), long("seq"), str("role") == "user", str("content"),
-    long("version"), str("thinking_summary"), str("created_at")
+    long("version"), str("thinking_summary"), str("created_at"), str("reply_to"), obj("attachment")
 )
 fun List<Line>.receipt(usage: Obj): Obj? {
     val answer = lastOrNull { !it.mine } ?: return null
@@ -122,9 +123,10 @@ class Gateway(val address: String, private val token: String, transport: OkHttpC
         return page
     }
 
-    suspend fun post(id: String, text: String) = call("messages", "POST", buildJsonObject {
+    suspend fun post(id: String, text: String, options: Obj = empty) = call("messages", "POST", buildJsonObject {
         put("client_message_id", id)
         put("content", text)
+        options.forEach { (k,v) -> put(k,v) }
     })
 
     suspend fun cancel(turn: String, attempt: String): Obj {

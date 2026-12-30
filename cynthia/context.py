@@ -34,10 +34,20 @@ class Window:
 
     def remaining(self, payload: dict) -> int:
         body = {k: payload[k] for k in ("system", "messages")}
+        # Estimate decoded image cost independently from base64 transport bytes.
+        images = 0
+        def measure(m):
+            nonlocal images
+            if not isinstance(m.get("content"), list):
+                return m
+            text = [b for b in m["content"] if b.get("type") != "image"]
+            images += len(m["content"]) - len(text)
+            return dict(m, content=text)
+        body["messages"] = [measure(m) for m in body["messages"]]
         size = self.count(json.dumps(body, ensure_ascii=False, separators=(",", ":")))
         if type(size) is not int or size < 1:
             raise ValueError("Invalid input estimate")
-        return self.limit - self.output - size
+        return self.limit - self.output - size - images * 4096
 
 
 class Pair(NamedTuple):

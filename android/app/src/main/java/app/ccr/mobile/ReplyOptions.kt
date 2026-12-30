@@ -55,6 +55,7 @@ import kotlinx.serialization.json.*
                 dismissButton={TextButton(onClick=close) {Text("取消")}})
         }
     }
+    Entry("搜索聊天记录",icon=Lucide.Search) { s.sheet=Sheet.SEARCH }
     Entry("对话设置",icon=Lucide.Settings) {s.go(Screen.SETTINGS)}
     Entry("网关连接",if(s.demo)"离线演示" else "已配对",Lucide.Server) {s.go(Screen.CONNECT)}
 }
