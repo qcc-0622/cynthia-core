@@ -85,7 +85,7 @@ import java.util.Locale
                         Modifier.padding(start=(s.avatars+10).dp,top=5.dp,bottom=3.dp))
                     val heartKey = "$key/heart"
                     Bubble(s, line, expanded[key] == true, expanded[heartKey] == true,
-                        { flip(line.id,heartKey) }) {
+                        { flip(line.id,heartKey) }, actions = true) {
                         flip(line.id,key)
                     }
                     notes[line.id]?.takeIf { s.settings.yes("show_notes") || !s.demo }?.let { note ->
@@ -213,7 +213,8 @@ private val dayLabel = DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日  EEEE",
 }
 
 @Composable fun Bubble(s: CompanionState, line: Line, open: Boolean,
-                       heartOpen: Boolean = false, flipHeart: () -> Unit = {}, toggle: () -> Unit) {
+                       heartOpen: Boolean = false, flipHeart: () -> Unit = {}, actions: Boolean = false,
+                       toggle: () -> Unit) {
     val mine = line.mine
     val text = remember(line, s.thoughtTag) { line.present(s.thoughtTag) }
     val hasHeart = text.notes.isNotEmpty()
@@ -232,7 +233,8 @@ private val dayLabel = DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日  EEEE",
             Row(verticalAlignment=Alignment.Bottom) {
                 val decorated = Modifier.clip(shape).background(if (mine) Blush else Card)
                     .then(if (!mine) Modifier.border(1.dp, Rule, shape) else Modifier)
-                Column(Modifier.weight(1f,fill=false).then(decorated).combinedClickable(
+                // Long-press belongs to text selection; the actions row and tap reach the rest.
+                Column(Modifier.weight(1f,fill=false).then(decorated).clickable(
                         onClickLabel=when {
                             hasSummary -> "切换摘要"
                             hasHeart -> "切换手写思考"
@@ -244,8 +246,7 @@ private val dayLabel = DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日  EEEE",
                                 hasHeart -> flipHeart()
                                 else -> s.actions(line)
                             }
-                        },
-                        onLongClickLabel="消息操作", onLongClick={ s.actions(line) }
+                        }
                     ).padding(horizontal=11.dp,vertical=5.dp)) {
                     if (mine && line.replyTo.isNotEmpty()) {
                         val ref = s.lines.find { it.id == line.replyTo }
@@ -255,7 +256,9 @@ private val dayLabel = DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日  EEEE",
                         PhotoThumbnail(s,line)
                         Spacer(Modifier.height(4.dp))
                     } else if (line.attachment.isNotEmpty()) Txt("▧  " + line.attachment.str("name"),14,Accent,lines=1)
-                    Txt(text.preview, s.size)
+                    QuotableText({ picked -> line.quoteRef(s.thoughtTag, picked)?.let { s.quoteSelection(line, it) } }) {
+                        Txt(text.preview, s.size)
+                    }
                 }
                 if (hasSummary) NoteMark(NoteKind.Summary,open,toggle)
                 if (hasHeart) NoteMark(NoteKind.Heart,heartOpen,flipHeart)
@@ -264,6 +267,7 @@ private val dayLabel = DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日  EEEE",
                 if (hasSummary) InlineNote(NoteKind.Summary,open,listOf(line.summary),toggle=toggle)
                 if (hasHeart) InlineNote(NoteKind.Heart,heartOpen,text.notes,text.unfinished,flipHeart)
             }
+            if (actions && !mine) ReplyActions(s, line, text.preview)
         }
         if (mine) {
             Spacer(Modifier.width(8.dp))
@@ -336,5 +340,52 @@ private val dayLabel = DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日  EEEE",
                 }
             }
         }
+    }
+}
+
+private val clockLabel = DateTimeFormatter.ofPattern("HH:mm", Locale.CHINA)
+
+@Composable private fun MiniAction(icon: ImageVector, name: String, enabled: Boolean = true, click: () -> Unit) {
+    Box(Modifier.size(48.dp).clip(CircleShape).clickable(enabled=enabled, onClickLabel=name, role=androidx.compose.ui.semantics.Role.Button, onClick=click),
+        Alignment.Center) {
+        Icon(icon, name, Modifier.size(16.dp), tint=if (enabled) Muted else Muted.copy(alpha=.4f))
+    }
+}
+
+// A permanent, quiet row under each reply: time, copy, regenerate, delete and more.
+@Composable private fun ReplyActions(s: CompanionState, line: Line, text: String) {
+    val clipboard = androidx.compose.ui.platform.LocalClipboard.current
+    val scope = rememberCoroutineScope()
+    var confirm by remember { mutableStateOf("") }
+    val zone = ZoneId.systemDefault()
+    val clock = remember(line.time) {
+        runCatching { Instant.parse(line.time).atZone(zone).format(clockLabel) }.getOrNull()
+    }
+    Row(Modifier.padding(start=(s.avatars - 6).dp), verticalAlignment=Alignment.CenterVertically) {
+        if (clock != null) Txt(clock, 12, Muted, Modifier.padding(start=10.dp, end=4.dp))
+        MiniAction(Lucide.Copy, "复制") {
+            scope.launch {
+                clipboard.setClipEntry(androidx.compose.ui.platform.ClipEntry(android.content.ClipData.newPlainText("Lune", text)))
+            }
+            s.tell("已复制")
+        }
+        if (line == s.lines.lastOrNull() && !line.proactive) MiniAction(Lucide.RotateCcw, "重新生成", s.canAct) { confirm = "regenerate" }
+        MiniAction(Lucide.Trash2, "删除整轮对话", s.canAct) { confirm = "delete" }
+        MiniAction(Lucide.Ellipsis, "更多消息操作") { s.actions(line) }
+    }
+    if (confirm.isNotEmpty()) {
+        val regenerate = confirm == "regenerate"
+        AlertDialog(onDismissRequest={ confirm="" },
+            title={ Text(if (regenerate) "重新生成回复？" else "删除整轮对话") },
+            text={ Text(when {
+                regenerate && s.demo -> "仅修改本次演示。"
+                regenerate -> "这会重新调用网关模型，可能产生费用。原回复保留在版本列表中。"
+                else -> "这会从共享对话删除这一轮问答、附件和所有回复版本，已执行的工具和已投递的记忆不会撤回。"
+            }) },
+            confirmButton={ TextButton(onClick={
+                confirm=""
+                if (regenerate) s.regenerate(line) else s.remove(line)
+            }) { Text(if (regenerate) "确认" else "确认删除") } },
+            dismissButton={ TextButton(onClick={ confirm="" }) { Text("取消") } })
     }
 }

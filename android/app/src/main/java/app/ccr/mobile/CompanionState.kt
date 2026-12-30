@@ -87,7 +87,19 @@ class CompanionState(app: Application) : AndroidViewModel(app) {
     var composing by mutableStateOf("")
     var pending by mutableStateOf<Pending?>(null)
     var selected by mutableStateOf<Line?>(null)
-    var quote by mutableStateOf<Line?>(null)
+    private var quoted by mutableStateOf<Line?>(null)
+    /** The message being replied to. Setting it directly quotes the whole message. */
+    var quote: Line?
+        get() = quoted
+        set(value) { quoted = value; quotePart = null }
+    /** A selected span of [quote], kept on the client until the server stores sentence quotes. */
+    var quotePart by mutableStateOf<QuoteRef?>(null)
+        private set
+    fun quoteSelection(line: Line, ref: QuoteRef) {
+        replacement = null
+        quote = line
+        quotePart = ref
+    }
     var replacement by mutableStateOf<Line?>(null)
     var upload by mutableStateOf<Obj?>(null)
     var reading by mutableStateOf(false)
@@ -389,6 +401,11 @@ class CompanionState(app: Application) : AndroidViewModel(app) {
         if (demo) {
             if (demoReplies.isEmpty()) demoReplies = listOf(line.body)
         } else load("turns/${line.turn}/answers")
+    }
+
+    fun regenerate(line: Line) {
+        if (demo && demoReplies.isEmpty() && line == lines.lastOrNull()) demoReplies = listOf(line.body)
+        answer(line)
     }
 
     fun answer(line: Line, target: Long? = null) {

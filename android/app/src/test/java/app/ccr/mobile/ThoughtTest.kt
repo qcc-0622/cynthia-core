@@ -47,4 +47,19 @@ class ThoughtTest {
         assertTrue(tag.parse("<heart>  </heart>嗯").notes.isEmpty())
         assertEquals("</heart>没开头",tag.parse("</heart>没开头").body)
     }
+
+    @Test fun quoteOffsetsPointAtTheStoredBody() {
+        val raw = "  <heart>先想想</heart>早上好。窗边的花开了。<heart>别忘了</heart>记得浇水。"
+        val line = Line("m1","t1",1,false,raw,1)
+        assertEquals("早上好。窗边的花开了。记得浇水。",line.present(tag).body)
+        val ref = requireNotNull(line.quoteRef(tag,"窗边的花开了"))
+        assertEquals("m1",ref.messageId)
+        assertEquals("窗边的花开了",raw.substring(ref.start,ref.end))
+        val across = requireNotNull(line.quoteRef(tag,"开了。记得"))
+        assertEquals("开了。<heart>别忘了</heart>记得",raw.substring(across.start,across.end))
+        assertEquals("开了。记得",across.text)
+        val plain = requireNotNull(Line("u1","t2",2,true,"我的花开啦",1).quoteRef(tag,"花开"))
+        assertEquals(2 to 4,plain.start to plain.end)
+        assertNull(line.quoteRef(tag,"不存在"))
+    }
 }

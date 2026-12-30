@@ -122,7 +122,7 @@ private fun readBounded(input: java.io.InputStream, limit: Int): ByteArray {
 }
 
 @Composable fun DraftExtras(s: CompanionState) {
-    val hints = listOfNotNull(s.quote?.let { "引用  "+it.present(s.thoughtTag).preview }, s.replacement?.let { "编辑最新消息 · 发送后替换原问答" },
+    val hints = listOfNotNull(s.quote?.let { "引用  "+(s.quotePart?.text ?: it.present(s.thoughtTag).preview) }, s.replacement?.let { "编辑最新消息 · 发送后替换原问答" },
         s.upload?.let { "附件  "+it.str("name") }, if(s.reading) "正在读取…" else null)
     if (hints.isNotEmpty()) Row(Modifier.padding(horizontal=12.dp).fillMaxWidth()
         .background(Card,RoundedCornerShape(8.dp)).border(1.dp,Rule,RoundedCornerShape(8.dp)).padding(start=10.dp),verticalAlignment=Alignment.CenterVertically) {
