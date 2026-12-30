@@ -267,9 +267,12 @@ private val dayLabel = DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日  EEEE",
     val controller = LocalSoftwareKeyboardController.current
     val dictate = rememberDictation(s)
     var active by remember { mutableStateOf(false) }
-    val expanded = !s.plus && (active || keyboard || s.composing.isNotEmpty())
-    val corner by animateDpAsState(if (expanded) 25.dp else 32.dp, tween(185))
-    val shape = RoundedCornerShape(corner)
+    // Collapse to the pill once a message is on its way, and whenever the
+    // keyboard closes on an empty field. The + menu keeps it collapsed.
+    val expanded = !s.plus && (active || (s.composing.isNotEmpty() && !s.sending))
+    LaunchedEffect(keyboard) { if (!keyboard && s.composing.isEmpty()) focus.clearFocus() }
+    // 28dp is a full pill at the collapsed height and stays soft when expanded.
+    val shape = RoundedCornerShape(28.dp)
     val addAngle by animateFloatAsState(if (s.plus) 45f else 0f, tween(210))
     fun clear() { focus.clearFocus(); controller?.hide() }
     val add: @Composable () -> Unit = {
@@ -287,7 +290,7 @@ private val dayLabel = DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日  EEEE",
         Box(Modifier.padding(end=5.dp).size(37.dp).clip(CircleShape).background(Accent)
             .clickable {
                 if (busy) s.stopReply()
-                else if (hasText) { s.plus = false; s.send() }
+                else if (hasText) { s.plus = false; s.send(); clear() }
                 else { clear(); s.sheet=Sheet.VOICE }
             }, Alignment.Center) {
             Icon(if (busy) Lucide.Square else if (hasText) Lucide.ArrowUp else Lucide.AudioLines,
@@ -297,7 +300,7 @@ private val dayLabel = DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日  EEEE",
     }
     Surface(Modifier.padding(horizontal=12.dp, vertical=6.dp).fillMaxWidth(), shape=shape,
         shadowElevation=6.dp, color=Color.White, border=BorderStroke(.7.dp, Rule)) {
-        Column(Modifier.animateContentSize(tween(190)).padding(4.dp)) {
+        Column(Modifier.animateContentSize(tween(220, easing=FastOutSlowInEasing)).padding(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (!expanded) add()
                 BasicTextField(s.composing, { s.composing = it }, Modifier.weight(1f)
