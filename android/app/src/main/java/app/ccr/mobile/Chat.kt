@@ -1,5 +1,7 @@
 package app.ccr.mobile
 
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.*
@@ -18,6 +20,12 @@ import com.composables.icons.lucide.*
 import kotlinx.serialization.json.*
 
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.gestures.scrollBy
+import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.takeWhile
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.Job
+import kotlin.coroutines.coroutineContext
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
@@ -28,17 +36,23 @@ import java.time.*
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-@Composable fun ColumnScope.Chat(s: CompanionState, keyboard: Boolean) {
-    val state = rememberLazyListState()
+@Composable fun ColumnScope.Chat(s: CompanionState, keyboard: Boolean, state: LazyListState,
+                                 expanded: MutableMap<String,Boolean>) {
     val pick = rememberPicker(s)
     val last = s.latest
     val notes = s.data("life/mood").rows("notes").associate { it.str("message_id") to it.str("label") }
     val history = s.lines.asReversed()
     val zone = ZoneId.systemDefault()
-    val focus = LocalFocusManager.current
     val nearBottom by remember { derivedStateOf { state.firstVisibleItemIndex <= 1 } }
-    val expanded = remember(s.thoughtTag) { mutableStateMapOf<String, Boolean>() }
     val draft = s.partial?.text
+    val scope = rememberCoroutineScope()
+    var reveal by remember { mutableStateOf<Job?>(null) }
+    fun flip(id: String, key: String) {
+        reveal?.cancel()
+        val opening = expanded[key] != true
+        if (opening) expanded[key] = true else expanded.remove(key)
+        reveal = scope.launch { state.keepNoteVisible("msg-" + id, opening) }
+    }
     LaunchedEffect(s.lines.lastOrNull()?.id, keyboard, draft, s.plus) {
         if (nearBottom || s.lines.lastOrNull()?.mine == true) state.scrollToItem(0)
     }
@@ -74,12 +88,17 @@ import java.util.Locale
                         Modifier.padding(start=(s.avatars+10).dp,top=5.dp,bottom=3.dp))
                     val heartKey = "$key/heart"
                     Bubble(s, line, expanded[key] == true, expanded[heartKey] == true,
-                        { expanded[heartKey] = expanded[heartKey] != true }) {
-                        expanded[key] = expanded[key] != true
+                        { flip(line.id,heartKey) }) {
+                        flip(line.id,key)
                     }
                     notes[line.id]?.takeIf { s.settings.yes("show_notes") || !s.demo }?.let { note ->
-                        Txt("♡  $note", 13, Accent, Modifier.padding(start = (s.avatars + 10).dp)
-                            .clickable { s.sheet = Sheet.MOOD }.padding(vertical=3.dp))
+                        Row(Modifier.padding(start=(s.avatars+10).dp)
+                            .clickable { s.sheet = Sheet.MOOD }.padding(vertical=3.dp),
+                            verticalAlignment=Alignment.CenterVertically) {
+                            Icon(Lucide.Activity, null, Modifier.size(14.dp), tint=Accent)
+                            Spacer(Modifier.width(5.dp))
+                            Txt(note,13,Accent)
+                        }
                     }
                     if (s.displayUsage && last != null && last.str("message_id") == line.id) {
                         val alert = when {
@@ -100,7 +119,6 @@ import java.util.Locale
             }
         }
         if (!nearBottom) {
-            val scope = rememberCoroutineScope()
             Surface(Modifier.align(Alignment.BottomCenter).padding(6.dp), shape=CircleShape,
                 color=Color.White, shadowElevation=4.dp) {
                 Glyph(Lucide.ArrowDown, "回到最新") { scope.launch { state.animateScrollToItem(0) } }
@@ -109,7 +127,16 @@ import java.util.Locale
     }
     DraftExtras(s)
     Composer(s, keyboard)
-    if (s.plus) {
+    AnimatedVisibility(s.plus,
+        enter=expandVertically(tween(240),expandFrom=Alignment.Top)+fadeIn(tween(160)),
+        exit=shrinkVertically(tween(180),shrinkTowards=Alignment.Top)+fadeOut(tween(120))) {
+        QuickActions(s,pick)
+    }
+}
+
+@Composable private fun QuickActions(s: CompanionState, pick: (String) -> Unit) {
+    val focus = LocalFocusManager.current
+    Column {
         val actions = listOf(
             Triple(Lucide.Camera, "拍照", null), Triple(Lucide.Images, "相册", null),
             Triple(Lucide.Paperclip, "文件", null), Triple(Lucide.Calendar, "计划", Screen.PLANS),
@@ -129,6 +156,24 @@ import java.util.Locale
                 }
             }
         }
+    }
+}
+
+// In a reversed list the bottom edge stays anchored. Once the expanded note
+// reaches the top, reveal its beginning instead of scrolling past the original line.
+private suspend fun LazyListState.keepNoteVisible(key: String, opening: Boolean) {
+    val durationScale = coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f
+    withTimeoutOrNull(150L + (NOTE_ENTER_MS * durationScale).toLong()) {
+        snapshotFlow { layoutInfo.visibleItemsInfo.find { it.key == key } }
+            .takeWhile { it != null && !isScrollInProgress }
+            .distinctUntilChangedBy { it?.size }
+            .collect { item ->
+                if (item == null) return@collect
+                val limit = layoutInfo.viewportEndOffset - layoutInfo.beforeContentPadding
+                val shift = if (opening) (item.offset + item.size - limit).coerceAtLeast(0)
+                    else (item.offset - minOf(0, limit-item.size)).coerceAtMost(0)
+                if (shift != 0) scrollBy(shift.toFloat())
+            }
     }
 }
 
@@ -158,13 +203,11 @@ private val dayLabel = DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日  EEEE",
             Spacer(Modifier.width(8.dp))
         }
         Column(Modifier.weight(1f, fill=false).padding(start=if (mine) 30.dp else 0.dp,
-            end=if (mine) 0.dp else 30.dp)) {
-            Box {
+            end=if (mine || hasHeart || hasSummary) 0.dp else 30.dp)) {
+            Row(verticalAlignment=Alignment.Bottom) {
                 val decorated = Modifier.clip(shape).background(if (mine) Blush else Color.White.copy(alpha=.72f))
                     .then(if (!mine) Modifier.border(.75.dp, Accent.copy(alpha=.35f), shape) else Modifier)
-                Box(decorated.widthIn(min=if (hasHeart && hasSummary) 54.dp else 0.dp)
-                    .padding(horizontal=11.dp, vertical=5.dp)) {
-                    Column(Modifier.combinedClickable(
+                Column(Modifier.weight(1f,fill=false).then(decorated).combinedClickable(
                         onClickLabel=when {
                             hasSummary -> "切换摘要"
                             hasHeart -> "切换手写思考"
@@ -178,47 +221,25 @@ private val dayLabel = DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日  EEEE",
                             }
                         },
                         onLongClickLabel="消息操作", onLongClick={ s.actions(line) }
-                    )) {
-                        if (mine && line.replyTo.isNotEmpty()) {
-                            val ref = s.lines.find { it.id == line.replyTo }
-                            Txt("↳  " + (ref?.present(s.thoughtTag)?.preview ?: "引用的消息未载入或已删除"),13,Muted,lines=2)
-                        }
-                        if (line.attachment.isNotEmpty()) Txt("▧  " + line.attachment.str("name"),14,Accent,lines=1)
-                        Txt(text.preview, s.size)
+                    ).padding(horizontal=11.dp,vertical=5.dp)) {
+                    if (mine && line.replyTo.isNotEmpty()) {
+                        val ref = s.lines.find { it.id == line.replyTo }
+                        Txt("↳  " + (ref?.present(s.thoughtTag)?.preview ?: "引用的消息未载入或已删除"),13,Muted,lines=2)
                     }
+                    if (line.attachment.isNotEmpty()) Txt("▧  " + line.attachment.str("name"),14,Accent,lines=1)
+                    Txt(text.preview, s.size)
                 }
-                if (hasSummary || hasHeart) {
-                    Row(Modifier.align(Alignment.TopEnd).offset(16.dp, (-15).dp)) {
-                        if (hasSummary) NoteBadge(Lucide.Sparkle,"思考摘要",open,toggle)
-                        if (hasHeart) NoteBadge(Lucide.Heart,"手写思考",heartOpen,flipHeart)
-                    }
-                }
+                if (hasSummary) NoteMark(NoteKind.Summary,open,toggle)
+                if (hasHeart) NoteMark(NoteKind.Heart,heartOpen,flipHeart)
             }
-            if (open && hasSummary) NoteDetails("✧  思考摘要",listOf(line.summary),toggle)
-            if (heartOpen && hasHeart) {
-                val title = if (text.unfinished) "♡  手写思考 · 标签未闭合" else "♡  手写思考"
-                NoteDetails(title,text.notes,flipHeart)
+            key(line.version, s.thoughtTag) {
+                if (hasSummary) InlineNote(NoteKind.Summary,open,listOf(line.summary),toggle=toggle)
+                if (hasHeart) InlineNote(NoteKind.Heart,heartOpen,text.notes,text.unfinished,flipHeart)
             }
         }
         if (mine) {
             Spacer(Modifier.width(8.dp))
             Art(1, Modifier.size(s.avatars.dp))
-        }
-    }
-}
-
-@Composable private fun NoteBadge(icon: ImageVector, label: String, open: Boolean, toggle: () -> Unit) {
-    Icon(icon, (if (open) "收起" else "展开") + label,
-        Modifier.size(32.dp).clickable(onClick=toggle).padding(8.dp)
-            .background(if (open) Blush else Paper, CircleShape), tint=Accent)
-}
-
-@Composable private fun NoteDetails(title: String, notes: List<String>, toggle: () -> Unit) {
-    Row(Modifier.padding(start=6.dp, top=8.dp).height(IntrinsicSize.Min).clickable(onClick=toggle)) {
-        Spacer(Modifier.width(2.dp).fillMaxHeight().background(Accent.copy(alpha=.45f)))
-        Column(Modifier.padding(start=10.dp)) {
-            Txt("$title  ⌃",14,Accent)
-            Txt(notes.joinToString("\n\n"),14,Muted)
         }
     }
 }
@@ -229,12 +250,16 @@ private val dayLabel = DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日  EEEE",
     val dictate = rememberDictation(s)
     var active by remember { mutableStateOf(false) }
     val expanded = !s.plus && (active || keyboard || s.composing.isNotEmpty())
-    val shape = RoundedCornerShape(if (expanded) 25.dp else 32.dp)
+    val corner by animateDpAsState(if (expanded) 25.dp else 32.dp, tween(185))
+    val shape = RoundedCornerShape(corner)
+    val addAngle by animateFloatAsState(if (s.plus) 45f else 0f, tween(210))
     fun clear() { focus.clearFocus(); controller?.hide() }
     val add: @Composable () -> Unit = {
-        Glyph(if (s.plus) Lucide.X else Lucide.Plus, if (s.plus) "关闭菜单" else "添加") {
-            clear()
-            s.plus = !s.plus
+        Box(Modifier.rotate(addAngle)) {
+            Glyph(Lucide.Plus, if (s.plus) "关闭菜单" else "添加") {
+                clear()
+                s.plus = !s.plus
+            }
         }
     }
     val buttons: @Composable () -> Unit = {
@@ -254,7 +279,7 @@ private val dayLabel = DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日  EEEE",
     }
     Surface(Modifier.padding(horizontal=12.dp, vertical=6.dp).fillMaxWidth(), shape=shape,
         shadowElevation=6.dp, color=Color.White, border=BorderStroke(.7.dp, Rule)) {
-        Column(Modifier.padding(4.dp)) {
+        Column(Modifier.animateContentSize(tween(190)).padding(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (!expanded) add()
                 BasicTextField(s.composing, { s.composing = it }, Modifier.weight(1f)

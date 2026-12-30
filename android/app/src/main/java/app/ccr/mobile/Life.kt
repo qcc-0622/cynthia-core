@@ -40,17 +40,18 @@ private val words = mapOf(
 fun String.readableWord() = words[this] ?: this
 fun channel(id: String) = mapOf("cynthia" to "Lune", "telegram" to "Telegram", "qq" to "QQ", "wechat" to "微信")[id] ?: id
 
-@Composable fun LifeTabs(s: CompanionState) {
+@Composable fun LifeTabs(s: CompanionState, current: Screen) {
     val date = if (s.demo) LocalDate.of(2026,6,14) else LocalDate.now(beijing)
     Row(Modifier.padding(vertical=14.dp), verticalAlignment=Alignment.CenterVertically) {
         Txt("${date.monthValue} 月 ${date.dayOfMonth} 日", 24, strong=true)
         Txt(date.format(DateTimeFormatter.ofPattern("EEEE", Locale.ENGLISH)),16,Accent,
             Modifier.padding(start=14.dp),italic=true)
     }
-    Row(Modifier.fillMaxWidth().border(.7.dp,Rule,CircleShape).padding(3.dp)) {
+    Row(Modifier.fillMaxWidth().border(.7.dp,Rule,CircleShape).padding(3.dp)
+        .movingSelection(lifeTabs.indexOf(current),lifeTabs.size)) {
         lifeTabs.forEachIndexed { i, page ->
             Box(Modifier.weight(1f).height(34.dp).clip(CircleShape)
-                .background(if (s.page==page) Blush else Color.Transparent).clickable { s.go(page) },
+                .clickable { s.go(page) },
                 Alignment.Center) { Txt(listOf("今天","日记","足迹","计划")[i]) }
         }
     }
@@ -60,12 +61,12 @@ private fun CompanionState.read(entry: Obj) {
     article="diary/"+entry.long("id")
     go(Screen.DIARY)
 }
-@Composable fun LifePage(s: CompanionState) {
+@Composable fun LifePage(s: CompanionState, page: Screen) {
     val entries = s.data("diary").rows("entries")
     val initiative = s.data("life/initiative")
     val plans = initiative.rows("plans")
     val checks = s.data("life/checks").rows("items")
-    when (s.page) {
+    when (page) {
         Screen.TODAY -> {
             val item = entries.firstOrNull()
             Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))

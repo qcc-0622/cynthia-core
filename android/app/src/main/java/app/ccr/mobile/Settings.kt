@@ -67,8 +67,8 @@ import androidx.compose.foundation.text.KeyboardOptions
     }
 }
 
-@Composable fun Preferences(s: CompanionState) {
-    when(s.page) {
+@Composable fun Preferences(s: CompanionState, page: Screen) {
+    when(page) {
         Screen.SETTINGS -> {
             Box(Modifier.fillMaxWidth().clickable { s.go(Screen.MOOD) }) {
                 Art(2,Modifier.align(Alignment.CenterEnd).size(105.dp).alpha(.58f))
@@ -134,7 +134,7 @@ import androidx.compose.foundation.text.KeyboardOptions
             MemoryControls(s)
             Art(2,Modifier.size(155.dp))
         }
-        else -> LifePreferences(s)
+        else -> LifePreferences(s,page)
     }
 }
 

@@ -49,10 +49,13 @@ class CompanionState(app: Application) : AndroidViewModel(app) {
     val page get() = stack.last()
     var sheet by mutableStateOf<Sheet?>(null)
     var plus by mutableStateOf(false)
+    var returning by mutableStateOf(false)
+        private set
     fun go(next: Screen) {
         plus = false
         sheet = null
         if (next == page) return
+        returning = false
         if (next == Screen.CHAT || next in lifeTabs || next == Screen.SETTINGS) {
             stack.clear()
             stack.add(Screen.CHAT)
@@ -63,7 +66,7 @@ class CompanionState(app: Application) : AndroidViewModel(app) {
         when {
             sheet != null -> sheet = null
             plus -> plus = false
-            stack.size > 1 -> stack.removeAt(stack.lastIndex)
+            stack.size > 1 -> { returning = true; stack.removeAt(stack.lastIndex) }
         }
     }
 

@@ -17,7 +17,7 @@ import androidx.compose.ui.unit.*
 import com.composables.icons.lucide.*
 import kotlinx.serialization.json.*
 
-@Composable fun LifePreferences(s: CompanionState) {
+@Composable fun LifePreferences(s: CompanionState, page: Screen) {
     val cfg = s.settings
     val out = s.outreach
     val mood = s.mood
@@ -35,7 +35,7 @@ import kotlinx.serialization.json.*
     }
     fun update(k: String, value: JsonElement) = propose(cfg.with(k,value))
     fun contact(k: String, value: JsonElement) = update("outreach",out.with(k,value))
-    if (s.page == Screen.MOOD) {
+    if (page == Screen.MOOD) {
         Row(Modifier.fillMaxWidth().padding(top=14.dp),verticalAlignment=Alignment.CenterVertically) {
             Art(0, Modifier.size(74.dp))
             Column(Modifier.padding(start=18.dp)) {
@@ -57,7 +57,7 @@ import kotlinx.serialization.json.*
     }
     if (cfg.isEmpty()) { Problem(s,"life/settings","未开启生活服务");return }
     if (s.saving) LinearProgressIndicator(Modifier.fillMaxWidth())
-    when (s.page) {
+    when (page) {
         Screen.MOOD -> {
             Heading("心情设置")
             Entry("心情模型",cfg.str("mood_model","规则")) { s.go(Screen.MODELS) }

@@ -9,8 +9,8 @@ android {
         applicationId = "app.ccr.mobile"
         minSdk = 26
         targetSdk = 37
-        versionCode = 8
-        versionName = "0.7.1"
+        versionCode = 9
+        versionName = "0.8.1"
     }
     testOptions { unitTests.isIncludeAndroidResources = true }
     buildTypes {
@@ -36,6 +36,7 @@ android {
 dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.11.0")
     implementation("androidx.activity:activity-compose:1.13.0")
+    implementation("androidx.compose.animation:animation:1.12.0-alpha02")
     implementation("androidx.compose.foundation:foundation:1.12.0-alpha02")
     implementation("androidx.compose.material3:material3:1.5.0-alpha19")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.10.0")
@@ -58,6 +59,7 @@ tasks.withType<Test>().configureEach {
     // Each Robolectric display profile needs a fresh Android main looper for Compose.
     forkEvery = 1
     maxHeapSize = "3g"
+    inputs.property("motionCapture", System.getenv("LUNE_CAPTURE_MOTION") ?: "")
     inputs.property("loopbackPort", System.getenv("CCR_LOOPBACK_PORT") ?: "")
     systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
     System.getProperties().stringPropertyNames().filter { it.startsWith("robolectric.") }.forEach {
