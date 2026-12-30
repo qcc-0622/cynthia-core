@@ -1,5 +1,7 @@
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
-    <background android:drawable="@color/launcher_background"/>
-    <foreground android:drawable="@drawable/cameo_mark"/>
-    <monochrome android:drawable="@drawable/cameo_mark"/>
+    <!-- The owner's painting is the whole icon: the crescent and the lune script
+         sit inside the 72dp safe circle, the rest is blurred painting for parallax. -->
+    <background android:drawable="@mipmap/ic_launcher_background"/>
+    <foreground android:drawable="@android:color/transparent"/>
+    <monochrome android:drawable="@drawable/ic_launcher_mono"/>
 </adaptive-icon>
