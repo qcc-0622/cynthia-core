@@ -162,7 +162,7 @@ val LocalChrome = staticCompositionLocalOf { Chrome() }
 }
 @Composable fun Pill(click: (() -> Unit)? = null, body: @Composable RowScope.() -> Unit) {
     // Opaque so messages scrolling underneath never show through; a hairline replaces the tinted glow.
-    Row(Modifier.background(Card, CircleShape).border(1.dp, Rule, CircleShape).clip(CircleShape)
+    Row(Modifier.glassFill(CircleShape).border(1.dp, Rule, CircleShape).clip(CircleShape)
         .then(if (click != null) Modifier.clickable(onClick = click) else Modifier)
         .heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center, content = body)
@@ -326,6 +326,8 @@ private fun AnimatedContentTransitionScope<Screen?>.stackMotion(back: Boolean, d
     val stack = updateTransition(detail, label="页面层级")
     val chrome = LocalChrome.current
     val density = androidx.compose.ui.platform.LocalDensity.current
+    val haze = dev.chrisbanes.haze.rememberHazeState()
+    CompositionLocalProvider(LocalHaze provides haze.takeIf { s.glass }) {
     Box(Modifier.fillMaxSize().clipToBounds().background(Color.Black)) {
         stack.AnimatedContent(Modifier.fillMaxSize(),
             transitionSpec={ stackMotion(s.returning || targetState == null,s.depth) }) { child ->
@@ -376,6 +378,7 @@ private fun AnimatedContentTransitionScope<Screen?>.stackMotion(back: Boolean, d
                 awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } }
             })
         }
+    }
     }
 }
 

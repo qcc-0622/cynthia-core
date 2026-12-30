@@ -57,7 +57,7 @@ import java.util.Locale
         if (nearBottom || s.lines.lastOrNull()?.mine == true) state.scrollToItem(0)
     }
     // The list fills the screen; the header and the input dock float over it.
-    Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().glassSource()) {
         if (s.painting) androidx.compose.foundation.Image(
             androidx.compose.ui.res.painterResource(R.drawable.lune_painting), null,
             Modifier.fillMaxSize(), contentScale=androidx.compose.ui.layout.ContentScale.Crop, alpha=.4f)
@@ -238,7 +238,7 @@ private val dayLabel = DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日  EEEE",
         Column(Modifier.weight(1f, fill=false).padding(start=if (mine) 30.dp else 0.dp,
             end=if (mine || hasHeart || hasSummary) 0.dp else 30.dp)) {
             Row(verticalAlignment=Alignment.Bottom) {
-                val decorated = Modifier.clip(shape).background(if (mine) Blush else Card)
+                val decorated = Modifier.clip(shape).background(bubbleFill(if (mine) Blush else Card))
                     .then(if (!mine) Modifier.border(1.dp, Rule, shape) else Modifier)
                 // Long-press belongs to text selection; the actions row and tap reach the rest.
                 Column(Modifier.weight(1f,fill=false).then(decorated).clickable(
@@ -319,8 +319,8 @@ private val dayLabel = DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日  EEEE",
                 Modifier.size(20.dp), tint=MaterialTheme.colorScheme.onPrimary)
         }
     }
-    Surface(Modifier.padding(horizontal=12.dp, vertical=6.dp).fillMaxWidth(), shape=shape,
-        color=Card, border=BorderStroke(1.dp, Rule)) {
+    Surface(Modifier.padding(horizontal=12.dp, vertical=6.dp).fillMaxWidth().glassFill(shape), shape=shape,
+        color=Color.Transparent, border=BorderStroke(1.dp, Rule)) {
         Column(Modifier.animateContentSize(tween(220, easing=FastOutSlowInEasing)).padding(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (!expanded) add()
