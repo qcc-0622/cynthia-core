@@ -147,7 +147,9 @@ private fun Obj.update(settings: Obj) = buildJsonObject {
             put("approval_id",proposal.str("approval_id")); put("approve",grant)
         })
     }
-    AlertDialog(onDismissRequest={decide(false)},title={Text("允许这一次写入？")},
+    // Only the explicit buttons decide. A stray tap outside or a back gesture must not reject the write.
+    AlertDialog(onDismissRequest={},title={Text("允许这一次写入？")},
+        properties=androidx.compose.ui.window.DialogProperties(dismissOnClickOutside=false,dismissOnBackPress=false),
         text={Text(proposal.str("name")+"\n"+proposal.obj("args").str("text")+"\n超时将自动拒绝。")},
         confirmButton={TextButton(onClick={decide(true)},enabled=!s.controlling){Text("仅允许本次")}},
         dismissButton={TextButton(onClick={decide(false)},enabled=!s.controlling){Text("拒绝")}})
