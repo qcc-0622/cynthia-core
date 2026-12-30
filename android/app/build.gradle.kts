@@ -9,8 +9,8 @@ android {
         applicationId = "app.ccr.mobile"
         minSdk = 26
         targetSdk = 37
-        versionCode = 9
-        versionName = "0.8.1"
+        versionCode = 10
+        versionName = "0.8.2"
     }
     testOptions { unitTests.isIncludeAndroidResources = true }
     buildTypes {

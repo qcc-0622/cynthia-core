@@ -226,7 +226,10 @@ private val dayLabel = DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日  EEEE",
                         val ref = s.lines.find { it.id == line.replyTo }
                         Txt("↳  " + (ref?.present(s.thoughtTag)?.preview ?: "引用的消息未载入或已删除"),13,Muted,lines=2)
                     }
-                    if (line.attachment.isNotEmpty()) Txt("▧  " + line.attachment.str("name"),14,Accent,lines=1)
+                    if (line.attachment.str("mime") == "image/jpeg") {
+                        PhotoThumbnail(s,line)
+                        Spacer(Modifier.height(4.dp))
+                    } else if (line.attachment.isNotEmpty()) Txt("▧  " + line.attachment.str("name"),14,Accent,lines=1)
                     Txt(text.preview, s.size)
                 }
                 if (hasSummary) NoteMark(NoteKind.Summary,open,toggle)

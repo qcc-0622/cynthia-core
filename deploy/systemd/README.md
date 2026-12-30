@@ -1,6 +1,6 @@
 # Lune 0.8.0 · 东京服务器适配
 
-手机继续使用 Lune 0.7.1。此包只更新服务端。原网关为 systemd + Python 3.10，Ombre 运行在 Docker。候选版本使用独立的 Python 3.12 虚拟环境，Gateway 与 Core 同一进程、一个 worker。请保留原系统 Python、原网关目录和原有启动单元。
+此文档对应服务端 0.8.0。可配合 [Lune Android 0.8.2](../../android/README.md) 使用。原网关为 systemd + Python 3.10，Ombre 运行在 Docker。候选版本使用独立的 Python 3.12 虚拟环境，Gateway 与 Core 同一进程、一个 worker。请保留原系统 Python、原网关目录和原有启动单元。
 
 ## 给服务器 Agent
 

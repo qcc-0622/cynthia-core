@@ -13,7 +13,6 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.composables.icons.lucide.*
@@ -125,6 +124,10 @@ private fun readBounded(input: java.io.InputStream, limit: Int): ByteArray {
     val hints = listOfNotNull(s.quote?.let { "引用  "+it.present(s.thoughtTag).preview }, s.replacement?.let { "编辑最新消息 · 发送后替换原问答" },
         s.upload?.let { "附件  "+it.str("name") }, if(s.reading) "正在读取…" else null)
     if (hints.isNotEmpty()) Row(Modifier.padding(horizontal=18.dp),verticalAlignment=Alignment.CenterVertically) {
+        s.upload?.takeIf { it.str("mime") == "image/jpeg" }?.let {
+            PhotoThumbnail(s,draft=it)
+            Spacer(Modifier.width(10.dp))
+        }
         Txt(hints.joinToString(" · "),14,Accent,Modifier.weight(1f),lines=2)
         if (!s.reading && !s.sending) Glyph(Lucide.X,"清除引用和附件",17) {
             if (s.replacement!=null) s.composing=""
@@ -140,7 +143,9 @@ private fun readBounded(input: java.io.InputStream, limit: Int): ByteArray {
     val latest = s.lines.lastOrNull { it.mine } == line && current == s.lines.lastOrNull()
     Txt(if (line.mine) "我的消息" else "Cynthia",18,strong=true)
     SelectionContainer { Txt(line.present(s.thoughtTag).preview,16,modifier=Modifier.padding(vertical=14.dp)) }
-    if (line.attachment.isNotEmpty()) {
+    if (line.attachment.str("mime") == "image/jpeg") {
+        PhotoThumbnail(s,line,inSheet=true)
+    } else if (line.attachment.isNotEmpty()) {
         var file by remember(line) { mutableStateOf<Obj?>(null) }
         var failed by remember(line) { mutableStateOf(false) }
         LaunchedEffect(line) {
@@ -149,10 +154,7 @@ private fun readBounded(input: java.io.InputStream, limit: Int): ByteArray {
         Txt(line.attachment.str("name"),14,Accent)
         file?.let {
             val bytes = remember(it) { Base64.decode(it.str("data"),Base64.DEFAULT) }
-            if (it.str("mime")=="image/jpeg") {
-                val bitmap = remember(it) { BitmapFactory.decodeByteArray(bytes,0,bytes.size)?.asImageBitmap() }
-                if(bitmap!=null) Image(bitmap,"照片",Modifier.fillMaxWidth().heightIn(max=320.dp))
-            } else SelectionContainer { Txt(bytes.decodeToString(),15) }
+            SelectionContainer { Txt(bytes.decodeToString(),15) }
         }
         if (failed) Txt("附件读取失败",14,Muted)
     }

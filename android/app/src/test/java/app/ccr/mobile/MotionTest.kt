@@ -3,6 +3,13 @@ package app.ccr.mobile
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.View
+import android.view.inspector.WindowInspector
+import androidx.compose.ui.node.RootForTest
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.semantics.getAllSemanticsNodes
+import androidx.core.view.descendants
+import kotlinx.serialization.json.*
 import androidx.compose.ui.semantics.SemanticsActions
 import java.io.File
 import java.time.Duration
@@ -20,6 +27,28 @@ import org.robolectric.annotation.GraphicsMode
 class MotionTest : ScreenFixture() {
     private fun click(view: View, label: String) {
         assertTrue(getNode(view,label).config[SemanticsActions.OnClick].action?.invoke() == true)
+    }
+
+    // Exercise the same JPEG path as a picked photo with the bundled flower artwork.
+    private fun flower(view: View): Obj {
+        val art = android.graphics.BitmapFactory.decodeResource(view.resources,R.drawable.cameos)
+        val photo = Bitmap.createBitmap(800,1200,Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(photo)
+        val paint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
+        paint.shader = android.graphics.LinearGradient(0f,0f,800f,1200f,0xfff6eee5.toInt(),
+            0xffbf9fae.toInt(),android.graphics.Shader.TileMode.CLAMP)
+        canvas.drawPaint(paint)
+        paint.shader=null
+        canvas.drawBitmap(art,android.graphics.Rect(627,627,1254,1254),
+            android.graphics.Rect(40,240,760,960),paint)
+        val out = java.io.ByteArrayOutputStream()
+        photo.compress(Bitmap.CompressFormat.JPEG,88,out)
+        photo.recycle()
+        return buildJsonObject {
+            put("name","白色洋桔梗.jpg")
+            put("mime","image/jpeg")
+            put("data",android.util.Base64.encodeToString(out.toByteArray(),android.util.Base64.NO_WRAP))
+        }
     }
 
     @Test fun notesReflowAndTabsKeepState() {
@@ -41,11 +70,16 @@ class MotionTest : ScreenFixture() {
         val bmp = Bitmap.createBitmap(840,1866,Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
         canvas.scale(bmp.width.toFloat()/view.width,bmp.height.toFloat()/view.height)
+        fun dialog() = WindowInspector.getGlobalWindowViews().lastOrNull { it !== view && it.width > 0 }
+        fun draw() {
+            view.draw(canvas)
+            dialog()?.draw(canvas)
+        }
         fun advance(frames: Int = 14) {
-            repeat(frames) { settle(33); view.draw(canvas) }
+            repeat(frames) { settle(33); draw() }
         }
         fun captureFrame(hold: Int = 0) {
-            view.draw(canvas)
+            draw()
             if (!record) return
             val data = java.io.ByteArrayOutputStream()
             bmp.compress(Bitmap.CompressFormat.PNG,100,data)
@@ -56,7 +90,7 @@ class MotionTest : ScreenFixture() {
         }
         fun motion(label: String, hold: Int = 16, sample: () -> Unit = {}) {
             click(view,label)
-            repeat(11) { settle(33); captureFrame(); sample() }
+            repeat(14) { settle(33); captureFrame(); sample() }
             captureFrame(hold)
         }
         fun nextTop() = getNode(view,"已经插好").boundsInRoot.top
@@ -107,6 +141,7 @@ class MotionTest : ScreenFixture() {
         getNode(view,"收起手写思考")
         assertEquals(end,nextTop(),1f)
         // A long note near the end of a scrolled thread should open at its beginning.
+        val sample = s.lines
         val prior = List(26) { Line("old$it","old",it.toLong(),false,"早些时候的话",1) }
         val long = "从这里开始，" + "走到下一盏路灯下。".repeat(100)
         s.lines = prior + Line("long","turn",30,false,"<heart>$long</heart>陪我走走吧。",1)
@@ -119,8 +154,42 @@ class MotionTest : ScreenFixture() {
         assertTrue("Long note lost its anchor: $anchor, $first", anchor.height > 0 && first.top > anchor.bottom)
         click(view,"收起手写思考")
         advance()
-        bmp.recycle()
         assertTrue(getNode(view,"陪我走走吧").boundsInRoot.height > 0)
+
+        s.lines = sample
+        s.composing="今天的花开了。"
+        s.upload=flower(view)
+        advance()
+        getNode(view,"草稿图片")
+        click(view,"发送")
+        advance(36)
+        val thumb = getNode(view,"图片缩略图").boundsInRoot
+        assertTrue(thumb.width > 0 && thumb.width < view.width)
+        captureFrame(26)
+        fun imageWidth(): Float? {
+            val root = (dialog() as? android.view.ViewGroup)?.descendants?.filterIsInstance<RootForTest>()?.firstOrNull()
+            return root?.semanticsOwner?.getAllSemanticsNodes(mergingEnabled=false)?.find {
+                it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("全屏图片") == true
+            }?.boundsInRoot?.width
+        }
+        val widths = mutableListOf<Float>()
+        motion("放大图片",26) { imageWidth()?.let(widths::add) }
+        assertTrue("No shared zoom: $widths",widths.any { it > thumb.width && it < view.width })
+        assertEquals(view.width.toFloat(),widths.last(),1f)
+        click(requireNotNull(dialog()),"查看完整图片")
+        repeat(13) { settle(33);captureFrame() }
+        captureFrame(14)
+        click(requireNotNull(dialog()),"铺满屏幕")
+        repeat(13) { settle(33);captureFrame() }
+        captureFrame(12)
+        click(requireNotNull(dialog()),"关闭图片")
+        widths.clear()
+        repeat(16) { settle(33);captureFrame();imageWidth()?.let(widths::add) }
+        assertTrue("Missing reverse zoom: $widths",widths.any { it > thumb.width && it < view.width })
+        assertNull(dialog())
+        assertEquals(thumb,getNode(view,"图片缩略图").boundsInRoot)
+        captureFrame(21)
+        bmp.recycle()
         controller.pause().stop().destroy()
     }
 }

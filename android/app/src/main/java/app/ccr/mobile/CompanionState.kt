@@ -47,6 +47,8 @@ class CompanionState(app: Application) : AndroidViewModel(app) {
 
     private val stack = mutableStateListOf(Screen.CHAT)
     val page get() = stack.last()
+    val rootPage get() = stack.last { it == Screen.CHAT || it in lifeTabs || it == Screen.SETTINGS }
+    val depth get() = stack.lastIndex - stack.indexOf(rootPage)
     var sheet by mutableStateOf<Sheet?>(null)
     var plus by mutableStateOf(false)
     var returning by mutableStateOf(false)

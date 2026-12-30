@@ -19,7 +19,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.*
@@ -169,49 +173,69 @@ private fun Screen.tab() = when (this) {
     else -> -1
 }
 
-@Composable fun Modifier.movingSelection(index: Int, count: Int, bottom: Boolean = false): Modifier {
+@Composable fun Modifier.movingSelection(index: Int, count: Int): Modifier {
     val position by animateFloatAsState(index.toFloat(), tween(260, easing=FastOutSlowInEasing))
     val color = Blush
     return drawBehind {
         val slot = size.width / count
-        val w = if (bottom) minOf(62.dp.toPx(),slot) else slot
-        val h = if (bottom) 32.dp.toPx() else size.height
+        val w = slot
+        val h = size.height
         val centerX = (position+.5f)*slot
         drawRoundRect(color,Offset(centerX-w/2f,(size.height-h)/2f), Size(w,h), CornerRadius(h/2f))
     }
 }
 
-@Composable fun Tabs(s: CompanionState) {
+@Composable private fun Tabs(s: CompanionState) {
     val focus = LocalFocusManager.current
-    val tab = s.page.tab()
-    val index = remember { mutableIntStateOf(tab.coerceAtLeast(0)) }
-    if (tab >= 0) SideEffect { index.intValue = tab }
-    Row(Modifier.fillMaxWidth().height(45.dp).movingSelection(index.intValue,3,true)) {
-        listOf(Screen.CHAT to Lucide.MessageCircle, Screen.TODAY to Lucide.BookOpen,
-            Screen.SETTINGS to Lucide.LayoutGrid).forEachIndexed { i, (screen, icon) ->
-            val selected = i == index.intValue
-            val color by animateColorAsState(if (selected) Accent else Muted,tween(170))
-            val scale by animateFloatAsState(if (selected) 1.06f else 1f,tween(200))
-            Box(Modifier.weight(1f).fillMaxHeight().selectable(selected, role=Role.Tab,
-                interactionSource=null,indication=null) {
-                focus.clearFocus()
-                s.go(screen)
-            }, Alignment.Center) {
-                Icon(icon, if (screen == Screen.CHAT) "聊天" else screen.label,
-                    Modifier.size(21.dp).graphicsLayer { scaleX=scale; scaleY=scale }, tint=color)
+    val index = s.rootPage.tab()
+    val position by animateFloatAsState(index.toFloat(), tween(300, easing=FastOutSlowInEasing))
+    val items = listOf(Screen.CHAT to Lucide.MessageCircle, Screen.TODAY to Lucide.BookOpen,
+        Screen.SETTINGS to Lucide.LayoutGrid)
+    fun DrawScope.capsule(color: Color, blend: BlendMode) {
+        val slot = size.width / items.size
+        val gap = 3.dp.toPx()
+        val stretch = minOf(position,items.lastIndex-position,kotlin.math.abs(index-position))
+            .coerceIn(0f,.5f) * slot * .46f
+        val left = position * slot + gap - if (position > index) stretch else 0f
+        val h = 38.dp.toPx()
+        drawRoundRect(color,Offset(left,(size.height-h)/2f),Size(slot-2*gap+stretch,h),
+            CornerRadius(h/2f),blendMode=blend)
+    }
+    Box(Modifier.fillMaxWidth().padding(top=2.dp,bottom=4.dp), contentAlignment=Alignment.Center) {
+        Row(Modifier.width(232.dp).height(52.dp)
+            .shadow(8.dp,CircleShape,spotColor=Ink.copy(alpha=.36f))
+            .background(Color.White,CircleShape).border(.6.dp,Rule,CircleShape)
+            .padding(horizontal=8.dp)
+            .drawBehind { capsule(Ink,BlendMode.SrcOver) }
+            // Only the parts of each icon under the moving capsule turn white.
+            .graphicsLayer { compositingStrategy=CompositingStrategy.Offscreen }
+            .drawWithContent {
+                drawContent()
+                capsule(Color.White,BlendMode.SrcAtop)
+            }) {
+            items.forEachIndexed { i, (screen, icon) ->
+                val selected = i == index
+                val scale by animateFloatAsState(if (selected) 1.06f else 1f,tween(200))
+                Box(Modifier.weight(1f).fillMaxHeight().selectable(selected, role=Role.Tab,
+                    interactionSource=null,indication=null) {
+                    focus.clearFocus()
+                    s.go(screen)
+                }, Alignment.Center) {
+                    Icon(icon, if (screen == Screen.CHAT) "聊天" else screen.label,
+                        Modifier.size(21.dp).graphicsLayer { scaleX=scale; scaleY=scale },
+                        tint=Ink)
+                }
             }
         }
     }
 }
 
-private fun AnimatedContentTransitionScope<Screen>.pageMotion(back: Boolean): ContentTransform {
+private fun AnimatedContentTransitionScope<Screen>.pageMotion(): ContentTransform {
     val from = initialState.tab()
     val to = targetState.tab()
     val direction = when {
         from == 1 && to == 1 -> lifeTabs.indexOf(targetState).compareTo(lifeTabs.indexOf(initialState))
-        from >= 0 && to >= 0 -> to.compareTo(from)
-        to >= 0 || back -> -1
-        else -> 1
+        else -> to.compareTo(from)
     }
     val enter = slideInHorizontally(tween(255, easing=LinearOutSlowInEasing)) { direction*it/12 } +
         fadeIn(tween(190, delayMillis=12, easing=LinearEasing))
@@ -219,45 +243,85 @@ private fun AnimatedContentTransitionScope<Screen>.pageMotion(back: Boolean): Co
     return (enter togetherWith exit).using(null)
 }
 
+private const val PUSH_MS = 350
+private const val RETREAT_PX = 90
+
+// Each opaque page sits above a black base. Only the lower layer dims.
+private fun AnimatedContentTransitionScope<Screen?>.stackMotion(back: Boolean, depth: Int): ContentTransform {
+    val enter = if (back) slideInHorizontally(tween(PUSH_MS)) { -RETREAT_PX } +
+        fadeIn(tween(PUSH_MS), initialAlpha=.75f)
+    else slideInHorizontally(tween(PUSH_MS)) { it }
+    val exit = if (back) slideOutHorizontally(tween(PUSH_MS)) { it }
+    else slideOutHorizontally(tween(PUSH_MS)) { -RETREAT_PX } +
+        fadeOut(tween(PUSH_MS),targetAlpha=.75f)
+    return (enter togetherWith exit).apply { targetContentZIndex=depth.toFloat() }.using(null)
+}
+
 @Composable private fun ColumnScope.Pages(s: CompanionState, keyboard: Boolean) {
     val list = rememberLazyListState()
-    val expanded = remember(s.session, s.thoughtTag) { mutableStateMapOf<String, Boolean>() }
-    AnimatedContent(s.page, Modifier.weight(1f).fillMaxWidth(),
-        transitionSpec={ pageMotion(s.returning) },
-        contentKey={ if (it in lifeTabs) Screen.TODAY else it }, label="页面") { page ->
-        val current = page == s.page
-        val bounds = Modifier.fillMaxSize().then(if (current) Modifier else Modifier.clearAndSetSemantics {})
-        Column(bounds) {
-            Header(s,page)
-            if (page == Screen.CHAT) {
-                Chat(s,keyboard,list,expanded)
-            } else {
-                key(if (page == Screen.DIARY) s.article else "") {
-                    Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
-                        .padding(horizontal=19.dp).padding(bottom = 24.dp)) {
-                        if (s.demo && page != Screen.CONNECT && page != Screen.STYLE)
-                            Txt("离线演示", 12, Accent, Modifier.align(Alignment.CenterHorizontally)
-                                .clickable { s.go(Screen.CONNECT) }.padding(3.dp))
-                        when (page) {
-                            in lifeTabs -> {
-                                LifeTabs(s,page)
-                                AnimatedContent(page, transitionSpec={ pageMotion(false) }, label="生活分页") { section ->
-                                    Column(Modifier.fillMaxWidth()) { LifePage(s,section) }
-                                }
-                            }
-                            Screen.DIARY, Screen.CONTACT -> LifePage(s,page)
-                            Screen.CACHE -> CachePage(s)
-                            Screen.CONNECT -> Connection(s)
-                            else -> Preferences(s,page)
+    val expanded = remember(s.thoughtTag) { mutableStateMapOf<String, Boolean>() }
+    val scrolls = remember { mutableMapOf<Screen, ScrollState>() }
+    val detail = s.page.takeIf { it.tab() < 0 }
+    val stack = updateTransition(detail, label="页面层级")
+    Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().background(Color.Black)) {
+        stack.AnimatedContent(Modifier.fillMaxSize(),
+            transitionSpec={ stackMotion(s.returning || targetState == null,s.depth) }) { child ->
+            val visible = child == detail
+            Column(Modifier.fillMaxSize().background(Paper)
+                .then(if (visible) Modifier else Modifier.clearAndSetSemantics {})) {
+                if (child == null) {
+                    AnimatedContent(s.rootPage, Modifier.weight(1f).fillMaxWidth(),
+                        transitionSpec={ pageMotion() },
+                        contentKey={ if (it in lifeTabs) Screen.TODAY else it }, label="底部导航") { page ->
+                        Column(Modifier.fillMaxSize().then(if (page == s.rootPage) Modifier
+                            else Modifier.clearAndSetSemantics {})) {
+                            Header(s,page)
+                            if (page == Screen.CHAT) Chat(s,keyboard,list,expanded)
+                            else PageBody(s,page,scrolls)
                         }
                     }
+                    AnimatedVisibility(!keyboard,
+                        enter=expandVertically(tween(195))+fadeIn(tween(160)),
+                        exit=shrinkVertically(tween(150))+fadeOut(tween(110))) { Tabs(s) }
+                } else {
+                    Header(s,child)
+                    PageBody(s,child,scrolls)
                 }
             }
         }
+        // Prevent taps from landing on a page that is sliding away.
+        if (stack.isRunning || stack.currentState != stack.targetState) {
+            Box(Modifier.matchParentSize().pointerInput(Unit) {
+                awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } }
+            })
+        }
     }
-    AnimatedVisibility(!keyboard && s.page.tab() >= 0,
-        enter=expandVertically(tween(195))+fadeIn(tween(160)),
-        exit=shrinkVertically(tween(150))+fadeOut(tween(110))) { Tabs(s) }
+}
+
+@Composable private fun ColumnScope.PageBody(s: CompanionState, page: Screen,
+                                             scrolls: MutableMap<Screen, ScrollState>) {
+    key(if (page == Screen.DIARY) s.article else "") {
+        val scroll = if (page == Screen.DIARY) rememberScrollState()
+            else scrolls.getOrPut(page) { ScrollState(0) }
+        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll)
+            .padding(horizontal=19.dp).padding(bottom=24.dp)) {
+            if (s.demo && page != Screen.CONNECT && page != Screen.STYLE)
+                Txt("离线演示", 12, Accent, Modifier.align(Alignment.CenterHorizontally)
+                    .clickable { s.go(Screen.CONNECT) }.padding(3.dp))
+            when (page) {
+                in lifeTabs -> {
+                    LifeTabs(s,page)
+                    AnimatedContent(page, transitionSpec={ pageMotion() }, label="生活分页") { section ->
+                        Column(Modifier.fillMaxWidth()) { LifePage(s,section) }
+                    }
+                }
+                Screen.DIARY, Screen.CONTACT -> LifePage(s,page)
+                Screen.CACHE -> CachePage(s)
+                Screen.CONNECT -> Connection(s)
+                else -> Preferences(s,page)
+            }
+        }
+    }
 }
 
 @Composable fun Cynthia(s: CompanionState) {
