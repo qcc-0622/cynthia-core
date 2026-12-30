@@ -13,7 +13,24 @@ android {
         versionName = "0.8.2"
     }
     testOptions { unitTests.isIncludeAndroidResources = true }
+    // Optional release signing: CI fills these from repository secrets.
+    // Without LUNE_KEYSTORE_PATH the release build type stays unsigned.
+    val keystore = System.getenv("LUNE_KEYSTORE_PATH")?.takeIf { it.isNotBlank() && file(it).exists() }
+    signingConfigs {
+        if (keystore != null) create("lune") {
+            storeFile = file(keystore)
+            storePassword = System.getenv("LUNE_KEYSTORE_PASSWORD")
+            keyAlias = System.getenv("LUNE_KEY_ALIAS")
+            keyPassword = System.getenv("LUNE_KEY_PASSWORD")
+        }
+    }
     buildTypes {
+        getByName("release") {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            if (keystore != null) signingConfig = signingConfigs.getByName("lune")
+        }
         create("preview") {
             initWith(getByName("release"))
             matchingFallbacks += "release"
