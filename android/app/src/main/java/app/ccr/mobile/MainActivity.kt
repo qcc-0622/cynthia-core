@@ -89,7 +89,8 @@ val LocalChrome = staticCompositionLocalOf { Chrome() }
         else -> IntOffset(627, 627)
     }
     val side = if (index < 2) 490 else 627
-    Canvas(if (index < 2) modifier.clip(CircleShape) else modifier) {
+    // Clip before the caller's modifiers so press feedback follows the circle.
+    Canvas(if (index < 2) Modifier.clip(CircleShape).then(modifier) else modifier) {
         drawImage(image, srcOffset = pos, srcSize = IntSize(side, side),
             dstSize = IntSize(size.width.toInt(), size.height.toInt()))
     }
@@ -389,6 +390,7 @@ private fun AnimatedContentTransitionScope<Screen?>.stackMotion(back: Boolean, d
     MaterialTheme(colorScheme = colors) {
         CompositionLocalProvider(LocalArt provides ImageBitmap.imageResource(R.drawable.cameos),
             LocalChrome provides remember { Chrome() },
+            LocalIndication provides SoftPress,
             LocalTextStyle provides TextStyle(fontFamily = if (s.serif) face else FontFamily.SansSerif, color = Ink)) {
             Box(Modifier.fillMaxSize().background(Paper)
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {

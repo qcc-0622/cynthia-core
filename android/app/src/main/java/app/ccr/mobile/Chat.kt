@@ -90,7 +90,8 @@ import java.util.Locale
                     }
                     notes[line.id]?.takeIf { s.settings.yes("show_notes") || !s.demo }?.let { note ->
                         Row(Modifier.padding(start=(s.avatars+10).dp)
-                            .clickable { s.sheet = Sheet.MOOD }.padding(vertical=3.dp),
+                            .clickable(onClickLabel="此刻的心情") { s.sheet = Sheet.MOOD }
+                            .padding(vertical=3.dp),
                             verticalAlignment=Alignment.CenterVertically) {
                             Icon(Lucide.Activity, null, Modifier.size(14.dp), tint=Accent)
                             Spacer(Modifier.width(5.dp))
