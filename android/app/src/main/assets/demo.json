@@ -6,7 +6,7 @@
   {"id":"m4","role":"user","content":"出来的时候，雨刚好停了。"},
   {"id":"m5","role":"assistant","content":"那就好。"},
   {"id":"m6","role":"user","content":"路过花店，买了一小束花。"},
-  {"id":"m7","role":"assistant","content":"又是你喜欢的白色洋桔梗？","thinking_summary":"她上次说过，最喜欢白色洋桔梗。"},
+  {"id":"m7","role":"assistant","content":"<heart>下次路过那家花店，也想替她挑一束。</heart>又是你喜欢的白色洋桔梗？","thinking_summary":"她上次说过，最喜欢白色洋桔梗。"},
   {"id":"m8","role":"user","content":"嗯，已经插好啦。"},
   {"id":"m9","role":"assistant","content":"那明早醒来，第一眼就能看见了。","version":1}
  ],

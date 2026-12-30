@@ -24,6 +24,15 @@ class CompanionState(app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("look", Context.MODE_PRIVATE)
     fun pref(key: String, default: Int) = prefs.getInt(key, default)
     fun save(key: String, value: Int) { prefs.edit().putInt(key, value).apply() }
+    var tagName by mutableStateOf(thoughtName(prefs.getString("tagName",null).orEmpty()) ?: "heart")
+        private set
+    var thoughtTag by mutableStateOf(if (prefs.getBoolean("foldTag",true)) ThoughtTag(tagName) else null)
+        private set
+    fun configureTag(enabled: Boolean, name: String) {
+        tagName = requireNotNull(thoughtName(name))
+        thoughtTag = if (enabled) ThoughtTag(tagName) else null
+        prefs.edit().putString("tagName",tagName).putBoolean("foldTag",enabled).apply()
+    }
     var size by mutableIntStateOf(pref("size", 17))
     var tint by mutableIntStateOf(pref("tint", 1))
     var radius by mutableIntStateOf(pref("radius", 8))

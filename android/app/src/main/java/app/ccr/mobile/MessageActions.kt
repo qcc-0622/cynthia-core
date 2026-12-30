@@ -122,7 +122,7 @@ private fun readBounded(input: java.io.InputStream, limit: Int): ByteArray {
 }
 
 @Composable fun DraftExtras(s: CompanionState) {
-    val hints = listOfNotNull(s.quote?.let { "引用  "+it.body }, s.replacement?.let { "编辑最新消息 · 发送后替换原问答" },
+    val hints = listOfNotNull(s.quote?.let { "引用  "+it.present(s.thoughtTag).preview }, s.replacement?.let { "编辑最新消息 · 发送后替换原问答" },
         s.upload?.let { "附件  "+it.str("name") }, if(s.reading) "正在读取…" else null)
     if (hints.isNotEmpty()) Row(Modifier.padding(horizontal=18.dp),verticalAlignment=Alignment.CenterVertically) {
         Txt(hints.joinToString(" · "),14,Accent,Modifier.weight(1f),lines=2)
@@ -139,7 +139,7 @@ private fun readBounded(input: java.io.InputStream, limit: Int): ByteArray {
     val current = s.lines.lastOrNull { it.turn == line.turn }
     val latest = s.lines.lastOrNull { it.mine } == line && current == s.lines.lastOrNull()
     Txt(if (line.mine) "我的消息" else "Cynthia",18,strong=true)
-    SelectionContainer { Txt(line.body,16,modifier=Modifier.padding(vertical=14.dp)) }
+    SelectionContainer { Txt(line.present(s.thoughtTag).preview,16,modifier=Modifier.padding(vertical=14.dp)) }
     if (line.attachment.isNotEmpty()) {
         var file by remember(line) { mutableStateOf<Obj?>(null) }
         var failed by remember(line) { mutableStateOf(false) }
@@ -213,7 +213,7 @@ private fun readBounded(input: java.io.InputStream, limit: Int): ByteArray {
     }
     if(status.isNotEmpty()) Txt(status,14,Muted)
     matches.forEach { msg ->
-        Entry(if (msg.mine) "我" else "Cynthia",hint=msg.body) {
+        Entry(if (msg.mine) "我" else "Cynthia",hint=msg.present(s.thoughtTag).preview) {
             s.quote=msg
             s.replacement=null
             s.sheet=null

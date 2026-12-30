@@ -37,7 +37,7 @@ import java.util.Locale
     val zone = ZoneId.systemDefault()
     val focus = LocalFocusManager.current
     val nearBottom by remember { derivedStateOf { state.firstVisibleItemIndex <= 1 } }
-    val expanded = remember { mutableStateMapOf<String, Boolean>() }
+    val expanded = remember(s.thoughtTag) { mutableStateMapOf<String, Boolean>() }
     val draft = s.partial?.text
     LaunchedEffect(s.lines.lastOrNull()?.id, keyboard, draft, s.plus) {
         if (nearBottom || s.lines.lastOrNull()?.mine == true) state.scrollToItem(0)
@@ -54,7 +54,8 @@ import java.util.Locale
                 item(key="typing") {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Art(0, Modifier.size(s.avatars.dp))
-                        SelectionContainer { Txt(draft ?: "…", s.size, Muted, Modifier.padding(horizontal=12.dp)) }
+                        val visible = remember(draft,s.thoughtTag) { draft.orEmpty().livePreview(s.thoughtTag) }
+                        SelectionContainer { Txt(visible, s.size, Muted, Modifier.padding(horizontal=12.dp)) }
                     }
                 }
             }
@@ -71,7 +72,11 @@ import java.util.Locale
                     }
                     if (line.proactive) Txt("主动来信  ·  " + channel(line.source.substringAfter(':')),12,Accent,
                         Modifier.padding(start=(s.avatars+10).dp,top=5.dp,bottom=3.dp))
-                    Bubble(s, line, expanded[key] == true) { expanded[key] = expanded[key] != true }
+                    val heartKey = "$key/heart"
+                    Bubble(s, line, expanded[key] == true, expanded[heartKey] == true,
+                        { expanded[heartKey] = expanded[heartKey] != true }) {
+                        expanded[key] = expanded[key] != true
+                    }
                     notes[line.id]?.takeIf { s.settings.yes("show_notes") || !s.demo }?.let { note ->
                         Txt("♡  $note", 13, Accent, Modifier.padding(start = (s.avatars + 10).dp)
                             .clickable { s.sheet = Sheet.MOOD }.padding(vertical=3.dp))
@@ -137,8 +142,12 @@ private val dayLabel = DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日  EEEE",
     }
 }
 
-@Composable fun Bubble(s: CompanionState, line: Line, open: Boolean, toggle: () -> Unit) {
+@Composable fun Bubble(s: CompanionState, line: Line, open: Boolean,
+                       heartOpen: Boolean = false, flipHeart: () -> Unit = {}, toggle: () -> Unit) {
     val mine = line.mine
+    val text = remember(line, s.thoughtTag) { line.present(s.thoughtTag) }
+    val hasHeart = text.notes.isNotEmpty()
+    val hasSummary = line.summary.isNotBlank()
     val shape = RoundedCornerShape(s.radius.dp)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
         if (!mine) {
@@ -153,40 +162,63 @@ private val dayLabel = DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日  EEEE",
             Box {
                 val decorated = Modifier.clip(shape).background(if (mine) Blush else Color.White.copy(alpha=.72f))
                     .then(if (!mine) Modifier.border(.75.dp, Accent.copy(alpha=.35f), shape) else Modifier)
-                Box(decorated.padding(horizontal=11.dp, vertical=5.dp)) {
+                Box(decorated.widthIn(min=if (hasHeart && hasSummary) 54.dp else 0.dp)
+                    .padding(horizontal=11.dp, vertical=5.dp)) {
                     Column(Modifier.combinedClickable(
-                        onClickLabel=if(line.summary.isBlank()) "消息操作" else "切换摘要",
-                        onClick={ if(line.summary.isBlank()) s.actions(line) else toggle() },
+                        onClickLabel=when {
+                            hasSummary -> "切换摘要"
+                            hasHeart -> "切换手写思考"
+                            else -> "消息操作"
+                        },
+                        onClick={
+                            when {
+                                hasSummary -> toggle()
+                                hasHeart -> flipHeart()
+                                else -> s.actions(line)
+                            }
+                        },
                         onLongClickLabel="消息操作", onLongClick={ s.actions(line) }
                     )) {
                         if (mine && line.replyTo.isNotEmpty()) {
                             val ref = s.lines.find { it.id == line.replyTo }
-                            Txt("↳  " + (ref?.body ?: "引用的消息未载入或已删除"),13,Muted,lines=2)
+                            Txt("↳  " + (ref?.present(s.thoughtTag)?.preview ?: "引用的消息未载入或已删除"),13,Muted,lines=2)
                         }
                         if (line.attachment.isNotEmpty()) Txt("▧  " + line.attachment.str("name"),14,Accent,lines=1)
-                        Txt(line.body, s.size)
+                        Txt(text.preview, s.size)
                     }
                 }
-                if (line.summary.isNotBlank()) {
-                    Icon(Lucide.Sparkle, if (open) "收起思考摘要" else "展开思考摘要",
-                        Modifier.align(Alignment.TopEnd).offset(16.dp, (-15).dp)
-                            .size(32.dp).clickable(onClick=toggle).padding(8.dp)
-                            .background(if (open) Blush else Paper, CircleShape), tint=Accent)
+                if (hasSummary || hasHeart) {
+                    Row(Modifier.align(Alignment.TopEnd).offset(16.dp, (-15).dp)) {
+                        if (hasSummary) NoteBadge(Lucide.Sparkle,"思考摘要",open,toggle)
+                        if (hasHeart) NoteBadge(Lucide.Heart,"手写思考",heartOpen,flipHeart)
+                    }
                 }
             }
-            if (open && line.summary.isNotBlank()) {
-                Row(Modifier.padding(start=6.dp, top=8.dp).height(IntrinsicSize.Min).clickable(onClick=toggle)) {
-                    Spacer(Modifier.width(2.dp).fillMaxHeight().background(Accent.copy(alpha=.45f)))
-                    Column(Modifier.padding(start=10.dp)) {
-                        Txt("✧  思考摘要  ⌃", 14, Accent)
-                        Txt(line.summary, 14, Muted)
-                    }
-                }
+            if (open && hasSummary) NoteDetails("✧  思考摘要",listOf(line.summary),toggle)
+            if (heartOpen && hasHeart) {
+                val title = if (text.unfinished) "♡  手写思考 · 标签未闭合" else "♡  手写思考"
+                NoteDetails(title,text.notes,flipHeart)
             }
         }
         if (mine) {
             Spacer(Modifier.width(8.dp))
             Art(1, Modifier.size(s.avatars.dp))
+        }
+    }
+}
+
+@Composable private fun NoteBadge(icon: ImageVector, label: String, open: Boolean, toggle: () -> Unit) {
+    Icon(icon, (if (open) "收起" else "展开") + label,
+        Modifier.size(32.dp).clickable(onClick=toggle).padding(8.dp)
+            .background(if (open) Blush else Paper, CircleShape), tint=Accent)
+}
+
+@Composable private fun NoteDetails(title: String, notes: List<String>, toggle: () -> Unit) {
+    Row(Modifier.padding(start=6.dp, top=8.dp).height(IntrinsicSize.Min).clickable(onClick=toggle)) {
+        Spacer(Modifier.width(2.dp).fillMaxHeight().background(Accent.copy(alpha=.45f)))
+        Column(Modifier.padding(start=10.dp)) {
+            Txt("$title  ⌃",14,Accent)
+            Txt(notes.joinToString("\n\n"),14,Muted)
         }
     }
 }

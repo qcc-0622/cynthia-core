@@ -102,3 +102,8 @@
 - 仅在 cynthia-core 内开发。安装包和界面图册位于 /workspace/shared/downloads/CCR-0.5.0-preview.apk 和 CCR-android-0.5.pdf。仅本地提交，未部署或启用真实机器人。
 - 见 docs/03-data-api.md 末节的 v16 示例。cynthia/delivery.py 持久化单渠道投递状态，telegram.py 提供可注入模拟传输的单人私聊。默认不启动机器人、不允许主动发送。连接真实服务需另获授权，避免装载个人数据、外部机器人或令牌。普通聊天和主动发送是两项不同许可。
 - 后端 202 项、网关副本 16 项、安卓常规 9 项、独立回环 1 项通过。沿用上方本地模型命令，将 --require-draft 换成 --require-ccr 可以复现临时共享对话投递。未连正式平台。Android 使用 JobScheduler 做可选周期提醒，待真机验证通知权限、触达延迟与系统回收后的行为。
+
+## Android 0.6.0 · 自定义手写思考
+
+- 保留应用 ID 和 CCR 显示名，未决定新名字。自定义标签在设置的外观与字体页，默认 heart。Thoughts.kt 仅解析显式写在助手回复正文里的段落，Chat.kt 独立展示爱心与公开摘要星标。没有修改网关、历史原文或提示词。其他渠道可能显示原文。
+- /workspace/shared/downloads/CCR-0.6.0-preview.apk 和 CCR-0.6-thoughts.pdf 已验证。202 项后端、13 项安卓常规测试和 1 项独立回环通过。待验证真机触控和长消息表现。未推送、未部署、未接正式服务。

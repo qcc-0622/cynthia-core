@@ -36,6 +36,25 @@ class LoopbackTest {
                     fail("The other channel must not read private alerts")
                 } catch (e: Status) { assertEquals(403,e.code) }
                 phone.call("turns/${letter.turn}?version=${letter.version}", "DELETE")
+                val cursor = phone.messages().long("cursor")
+                val demo = other.post("tagged","标签测试")
+                var partial: Partial? = null
+                val tag = ThoughtTag("heart")
+                phone.events(cursor).first { event ->
+                    if (event.kind == "text.delta") {
+                        partial = partial.appendChunk(event.data)
+                        val visible = partial!!.text.livePreview(tag)
+                        assertFalse("窗边" in visible || "<" in visible)
+                    }
+                    event.kind == "turn.completed"
+                }
+                assertNotNull(partial)
+                val modelReply = phone.messages().rows("messages").last().line()
+                assertEquals(listOf("窗边的花"),modelReply.present(tag).notes)
+                assertEquals(listOf("花开了"),modelReply.present(ThoughtTag("心声")).notes)
+                assertEquals(modelReply,other.messages().rows("messages").last().line())
+                assertEquals(demo.str("turn_id"),modelReply.turn)
+                phone.call("turns/${modelReply.turn}?version=${modelReply.version}", "DELETE")
                 val start = phone.messages()
                 assertTrue(start.rows("messages").isEmpty())
                 assertTrue(phone.call("life/alerts").obj("latest").isEmpty())

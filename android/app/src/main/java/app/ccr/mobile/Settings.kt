@@ -94,7 +94,7 @@ import androidx.compose.foundation.text.KeyboardOptions
             Heading("偏好设置")
             Entry("外观与字体","${s.size} sp",Lucide.ALargeSmall) {s.go(Screen.STYLE)}
             NotificationSettings(s)
-            Txt("CCR  0.5",13,Muted,Modifier.padding(vertical=17.dp))
+            Txt("CCR  0.6",13,Muted,Modifier.padding(vertical=17.dp))
         }
         Screen.STYLE -> Appearance(s)
         Screen.BUDGET -> BudgetPage(s)
@@ -143,6 +143,7 @@ import androidx.compose.foundation.text.KeyboardOptions
         Bubble(s,Line("u","",1,true,"我到家啦。",1),false) {}
         Bubble(s,Line("a","",2,false,"面试还顺利吗？",1),false) {}
     }
+    ThoughtPreferences(s)
     Entry("主题色",listOf("藕粉","烟灰粉紫","雾紫","鼠尾草","燕麦","蓝灰")[s.tint])
     Row(Modifier.fillMaxWidth().padding(vertical=12.dp),horizontalArrangement=Arrangement.SpaceBetween) {
         palette.forEachIndexed { i,c ->
@@ -165,6 +166,36 @@ import androidx.compose.foundation.text.KeyboardOptions
     }
     Toggle("紧凑间距",s.compact) { s.compact=it;s.save("compact",if(it)1 else 0) }
     Toggle("显示最新回复用量",s.displayUsage) { s.displayUsage=it;s.save("usage",if(it)1 else 0) }
+}
+
+@Composable private fun ThoughtPreferences(s: CompanionState) {
+    var editing by remember { mutableStateOf(false) }
+    Entry("手写思考标签",s.thoughtTag?.let { "<${it.name}>" } ?: "关闭",Lucide.Heart) { editing=true }
+    if (!editing) return
+    var value by remember { mutableStateOf(s.tagName) }
+    var enabled by remember { mutableStateOf(s.thoughtTag != null) }
+    val name = thoughtName(value)
+    AlertDialog(onDismissRequest={ editing=false },title={ Text("手写思考") },text={
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            Toggle("折叠回复中的标签内容",enabled) { enabled=it }
+            Spacer(Modifier.height(12.dp))
+            OutlinedTextField(value,{ value=it },Modifier.fillMaxWidth(),singleLine=true,enabled=enabled,
+                label={ Text("标签名") },placeholder={ Text("heart") },isError=enabled && name==null)
+            if (enabled && name == null) {
+                Txt("请用字母、汉字或下划线开头，最多 32 个字符。还可使用数字、点和短横线。",13,Muted)
+            } else if (enabled) {
+                Txt("<$name>写在这里的心声</$name>",14,Accent,Modifier.padding(vertical=10.dp))
+                Txt("请让模型在回复中使用这对标签。点爱心展开，星标仍显示原有摘要。",14,Muted)
+            }
+            Txt("仅影响这台手机的显示。更换或关闭标签后，旧标签及内容会以原文显示。",13,Muted,Modifier.padding(top=9.dp))
+            TextButton(onClick={value="heart"; enabled=true}) { Text("恢复默认标签") }
+        }
+    },confirmButton={
+        TextButton(enabled=!enabled || name!=null,onClick={
+            s.configureTag(enabled,name ?: s.tagName)
+            editing=false
+        }) { Text("保存") }
+    },dismissButton={ TextButton(onClick={ editing=false }) { Text("取消") } })
 }
 
 @Composable fun Connection(s: CompanionState) {

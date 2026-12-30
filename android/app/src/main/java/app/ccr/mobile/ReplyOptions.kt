@@ -28,7 +28,7 @@ import kotlinx.serialization.json.*
     } else if (line == null || line != s.lines.lastOrNull() || !s.canAct) {
         Txt("回复更新中，请稍后重新查看。",14,Muted,Modifier.padding(vertical=14.dp))
     } else {
-        Txt(line.body,15,Muted,Modifier.padding(vertical=13.dp),lines=4)
+        Txt(line.present(s.thoughtTag).preview,15,Muted,Modifier.padding(vertical=13.dp),lines=4)
         val answers = s.versions
         Entry(if (s.retrying) "重试上次请求" else "重新生成", icon=Lucide.RotateCcw) { regenerate=true }
         if (answers.size > 1) {
@@ -40,7 +40,7 @@ import kotlinx.serialization.json.*
                 Column(Modifier.fillMaxWidth().clickable(enabled=!selected) { selection=number }
                     .padding(vertical=13.dp)) {
                     Txt("第 $number 版"+if(selected)"  ·  当前" else "   ›",14,Accent)
-                    Txt(row.str("content"),15,modifier=Modifier.padding(top=4.dp))
+                    Txt(line.copy(body=row.str("content")).present(s.thoughtTag).preview,15,modifier=Modifier.padding(top=4.dp))
                 }
                 DividerLine()
             }

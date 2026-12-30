@@ -117,8 +117,19 @@ class ScreenTest : ScreenFixture() {
         assertEquals("m9", s.latest?.str("message_id"))
         capture(view, "CHAT")
         val before = getNode(view,"已经插好").boundsInRoot.top
-        press(view, "展开思考摘要")
+        press(view,"展开手写思考")
+        capture(view,"HEART")
+        val noteBottom = getNode(view,"替她挑一束").boundsInRoot.bottom
+        val belowHeart = getNode(view,"已经插好").boundsInRoot.top
+        assertTrue(belowHeart > before && belowHeart >= noteBottom)
+        press(view,"展开思考摘要")
+        capture(view,"BOTH")
+        val summary = getNode(view,"她上次说过").boundsInRoot
+        val heart = getNode(view,"替她挑一束").boundsInRoot
+        assertTrue(heart.top >= summary.bottom && getNode(view,"已经插好").boundsInRoot.top >= heart.bottom)
+        press(view,"收起手写思考")
         capture(view,"THOUGHT")
+        getNode(view,"展开手写思考")
         val note = getNode(view,"她上次说过")
         val after = getNode(view,"已经插好").boundsInRoot.top
         assertTrue("before=$before after=$after note=${note.boundsInRoot}",after > before && after >= note.boundsInRoot.bottom)
@@ -149,6 +160,23 @@ class ScreenTest : ScreenFixture() {
                     getNode(view,"限制后台花费")
                     getNode(view,"上游余额不足时暂停")
                     getNode(view,"保存后台预算")
+                }
+                Screen.STYLE -> {
+                    press(view,"手写思考标签")
+                    val dialog = WindowInspector.getGlobalWindowViews().last { it !== view && it.width > 0 }
+                    getNode(dialog,"<heart>写在这里的心声</heart>")
+                    capture(dialog,"TAG_DIALOG")
+                    val root = (dialog as ViewGroup).descendants.filterIsInstance<RootForTest>().first()
+                    val field = root.semanticsOwner.getAllSemanticsNodes(mergingEnabled=true)
+                        .single { it.config.contains(SemanticsActions.SetText) }
+                    val replace = field.config[SemanticsActions.SetText].action
+                    assertTrue(replace?.invoke(androidx.compose.ui.text.AnnotatedString("＜心声＞")) == true)
+                    settle()
+                    getNode(dialog,"<心声>写在这里的心声</心声>")
+                    press(dialog,"保存")
+                    assertEquals("心声",s.thoughtTag?.name)
+                    assertEquals("心声",activity.getSharedPreferences("look",0).getString("tagName",null))
+                    s.configureTag(true,"heart")
                 }
                 Screen.CHANNELS -> getNode(view,"允许主动发送")
                 Screen.CACHE -> getNode(view,"最近回复的缓存")
