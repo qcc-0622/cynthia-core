@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.*
@@ -70,6 +71,14 @@ val face = FontFamily(Font(R.font.ccr_serif))
 val Accent: Color @Composable get() = MaterialTheme.colorScheme.primary
 val Blush: Color @Composable get() = MaterialTheme.colorScheme.secondaryContainer
 val LocalArt = staticCompositionLocalOf<ImageBitmap> { error("No art") }
+
+// Heights of the floating chrome that overlays page content, so lists can pad
+// themselves and notices can sit above the input bar.
+class Chrome {
+    var top by mutableStateOf(0.dp)
+    var bottom by mutableStateOf(0.dp)
+}
+val LocalChrome = staticCompositionLocalOf { Chrome() }
 
 @Composable fun Art(index: Int, modifier: Modifier) {
     val image = LocalArt.current
@@ -133,10 +142,10 @@ val LocalArt = staticCompositionLocalOf<ImageBitmap> { error("No art") }
         DividerLine()
     }
 }
-@Composable fun Header(s: CompanionState, page: Screen) {
+@Composable fun Header(s: CompanionState, page: Screen, modifier: Modifier = Modifier) {
     val chat = page == Screen.CHAT
     val root = chat || page in lifeTabs || page == Screen.SETTINGS
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp)) {
+    BoxWithConstraints(modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp)) {
         val narrow = maxWidth < 360.dp || androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.25f
         Box(Modifier.align(Alignment.CenterStart)) {
             if (chat) Pill { Glyph(Lucide.ChartLine, "缓存监控") { s.go(Screen.CACHE) } }
@@ -257,35 +266,55 @@ private fun AnimatedContentTransitionScope<Screen?>.stackMotion(back: Boolean, d
     return (enter togetherWith exit).apply { targetContentZIndex=depth.toFloat() }.using(null)
 }
 
-@Composable private fun ColumnScope.Pages(s: CompanionState, keyboard: Boolean) {
+@Composable private fun Pages(s: CompanionState, keyboard: Boolean) {
     val list = rememberLazyListState()
     val expanded = remember(s.thoughtTag) { mutableStateMapOf<String, Boolean>() }
     val scrolls = remember { mutableMapOf<Screen, ScrollState>() }
     val detail = s.page.takeIf { it.tab() < 0 }
     val stack = updateTransition(detail, label="页面层级")
-    Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().background(Color.Black)) {
+    val chrome = LocalChrome.current
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    Box(Modifier.fillMaxSize().clipToBounds().background(Color.Black)) {
         stack.AnimatedContent(Modifier.fillMaxSize(),
             transitionSpec={ stackMotion(s.returning || targetState == null,s.depth) }) { child ->
             val visible = child == detail
-            Column(Modifier.fillMaxSize().background(Paper)
+            Box(Modifier.fillMaxSize().background(Paper)
                 .then(if (visible) Modifier else Modifier.clearAndSetSemantics {})) {
                 if (child == null) {
-                    AnimatedContent(s.rootPage, Modifier.weight(1f).fillMaxWidth(),
+                    AnimatedContent(s.rootPage, Modifier.fillMaxSize(),
                         transitionSpec={ pageMotion() },
                         contentKey={ if (it in lifeTabs) Screen.TODAY else it }, label="底部导航") { page ->
-                        Column(Modifier.fillMaxSize().then(if (page == s.rootPage) Modifier
+                        Box(Modifier.fillMaxSize().then(if (page == s.rootPage) Modifier
                             else Modifier.clearAndSetSemantics {})) {
-                            Header(s,page)
-                            if (page == Screen.CHAT) Chat(s,keyboard,list,expanded)
-                            else PageBody(s,page,scrolls)
+                            if (page == Screen.CHAT) {
+                                Chat(s,keyboard,list,expanded)
+                                Column(Modifier.align(Alignment.TopCenter).fillMaxWidth()
+                                    .onSizeChanged { chrome.top = with(density) { it.height.toDp() } }) {
+                                    StatusBand()
+                                    Header(s,page)
+                                    SyncNotice(s)
+                                }
+                            } else Column(Modifier.fillMaxSize()) {
+                                StatusBand()
+                                Header(s,page)
+                                PageBody(s,page,scrolls,chrome.bottom)
+                            }
                         }
                     }
-                    AnimatedVisibility(!keyboard,
-                        enter=expandVertically(tween(195))+fadeIn(tween(160)),
-                        exit=shrinkVertically(tween(150))+fadeOut(tween(110))) { Tabs(s) }
-                } else {
+                    // Input bar and bottom navigation float over the page.
+                    Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                        .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
+                        .onSizeChanged { chrome.bottom = with(density) { it.height.toDp() } }) {
+                        AnimatedVisibility(s.rootPage == Screen.CHAT,
+                            enter=fadeIn(tween(190)), exit=fadeOut(tween(140))) { ChatDock(s,keyboard) }
+                        AnimatedVisibility(!keyboard,
+                            enter=expandVertically(tween(195))+fadeIn(tween(160)),
+                            exit=shrinkVertically(tween(150))+fadeOut(tween(110))) { Tabs(s) }
+                    }
+                } else Column(Modifier.fillMaxSize().imePadding()) {
+                    StatusBand()
                     Header(s,child)
-                    PageBody(s,child,scrolls)
+                    PageBody(s,child,scrolls,0.dp,Modifier.navigationBarsPadding())
                 }
             }
         }
@@ -298,13 +327,19 @@ private fun AnimatedContentTransitionScope<Screen?>.stackMotion(back: Boolean, d
     }
 }
 
+// A flat strip behind the status bar keeps the system icons readable over scrolled content.
+@Composable fun StatusBand() {
+    Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).background(Paper))
+}
+
 @Composable private fun ColumnScope.PageBody(s: CompanionState, page: Screen,
-                                             scrolls: MutableMap<Screen, ScrollState>) {
+                                             scrolls: MutableMap<Screen, ScrollState>,
+                                             bottom: Dp, modifier: Modifier = Modifier) {
     key(if (page == Screen.DIARY) s.article else "") {
         val scroll = if (page == Screen.DIARY) rememberScrollState()
             else scrolls.getOrPut(page) { ScrollState(0) }
-        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll)
-            .padding(horizontal=19.dp).padding(bottom=24.dp)) {
+        Column(Modifier.weight(1f).fillMaxWidth().then(modifier).verticalScroll(scroll)
+            .padding(horizontal=19.dp).padding(bottom=24.dp + bottom)) {
             if (s.demo && page != Screen.CONNECT && page != Screen.STYLE)
                 Txt("离线演示", 12, Accent, Modifier.align(Alignment.CenterHorizontally)
                     .clickable { s.go(Screen.CONNECT) }.padding(3.dp))
@@ -353,16 +388,17 @@ private fun AnimatedContentTransitionScope<Screen?>.stackMotion(back: Boolean, d
     BackHandler(s.page != Screen.CHAT || s.plus) { s.back() }
     MaterialTheme(colorScheme = colors) {
         CompositionLocalProvider(LocalArt provides ImageBitmap.imageResource(R.drawable.cameos),
+            LocalChrome provides remember { Chrome() },
             LocalTextStyle provides TextStyle(fontFamily = if (s.serif) face else FontFamily.SansSerif, color = Ink)) {
-            Box(Modifier.fillMaxSize().background(Paper).safeDrawingPadding().imePadding()) {
+            Box(Modifier.fillMaxSize().background(Paper)
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
                 if (!s.ready) return@Box
                 key(s.session) {
                     val keyboard = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
-                    Column(Modifier.fillMaxSize()) {
-                        Pages(s,keyboard)
-                    }
+                    Pages(s,keyboard)
                     key(s.workingTurn,s.workingAttempt) { Approval(s) }
-                    SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
+                    SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter)
+                        .padding(bottom=LocalChrome.current.bottom))
                     s.sheet?.let {
                         ModalBottomSheet(onDismissRequest = { s.sheet = null }, containerColor = Paper,
                             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded=true)) {

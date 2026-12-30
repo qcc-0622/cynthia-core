@@ -36,9 +36,9 @@ import java.time.*
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-@Composable fun ColumnScope.Chat(s: CompanionState, keyboard: Boolean, state: LazyListState,
-                                 expanded: MutableMap<String,Boolean>) {
-    val pick = rememberPicker(s)
+@Composable fun Chat(s: CompanionState, keyboard: Boolean, state: LazyListState,
+                     expanded: MutableMap<String,Boolean>) {
+    val chrome = LocalChrome.current
     val last = s.latest
     val notes = s.data("life/mood").rows("notes").associate { it.str("message_id") to it.str("label") }
     val history = s.lines.asReversed()
@@ -53,17 +53,14 @@ import java.util.Locale
         if (opening) expanded[key] = true else expanded.remove(key)
         reveal = scope.launch { state.keepNoteVisible("msg-" + id, opening) }
     }
-    LaunchedEffect(s.lines.lastOrNull()?.id, keyboard, draft, s.plus) {
+    LaunchedEffect(s.lines.lastOrNull()?.id, keyboard, draft, s.plus, chrome.bottom) {
         if (nearBottom || s.lines.lastOrNull()?.mine == true) state.scrollToItem(0)
     }
-    if (s.sync.isNotBlank()) {
-        Txt(s.sync + " · 点此重连", 13, Accent, Modifier.align(Alignment.CenterHorizontally)
-            .clickable { s.reconnect++ }.padding(6.dp))
-    }
-    Box(Modifier.fillMaxWidth().weight(1f)) {
+    // The list fills the screen; the header and the input dock float over it.
+    Box(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize().padding(horizontal=12.dp), state, reverseLayout=true,
             verticalArrangement = Arrangement.spacedBy(if (s.compact) 9.dp else 15.dp, Alignment.Top),
-            contentPadding = PaddingValues(vertical = 12.dp)) {
+            contentPadding = PaddingValues(top = chrome.top + 8.dp, bottom = chrome.bottom + 8.dp)) {
             if (!draft.isNullOrEmpty() || s.workingTurn.isNotEmpty() || s.sending) {
                 item(key="typing") {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -119,18 +116,35 @@ import java.util.Locale
             }
         }
         if (!nearBottom) {
-            Surface(Modifier.align(Alignment.BottomCenter).padding(6.dp), shape=CircleShape,
+            Surface(Modifier.align(Alignment.BottomCenter).padding(bottom = chrome.bottom + 6.dp), shape=CircleShape,
                 color=Color.White, shadowElevation=4.dp) {
                 Glyph(Lucide.ArrowDown, "回到最新") { scope.launch { state.animateScrollToItem(0) } }
             }
         }
     }
-    DraftExtras(s)
-    Composer(s, keyboard)
-    AnimatedVisibility(s.plus,
-        enter=expandVertically(tween(240),expandFrom=Alignment.Top)+fadeIn(tween(160)),
-        exit=shrinkVertically(tween(180),shrinkTowards=Alignment.Top)+fadeOut(tween(120))) {
-        QuickActions(s,pick)
+}
+
+@Composable fun SyncNotice(s: CompanionState) {
+    if (s.sync.isBlank()) return
+    Box(Modifier.fillMaxWidth(), Alignment.Center) {
+        Txt(s.sync + " · 点此重连", 13, Accent, Modifier.background(Paper, CircleShape)
+            .clickable { s.reconnect++ }.padding(horizontal=12.dp, vertical=6.dp))
+    }
+}
+
+@Composable fun ChatDock(s: CompanionState, keyboard: Boolean) {
+    val pick = rememberPicker(s)
+    Column(Modifier.fillMaxWidth()) {
+        DraftExtras(s)
+        Composer(s, keyboard)
+        AnimatedVisibility(s.plus,
+            enter=expandVertically(tween(240),expandFrom=Alignment.Top)+fadeIn(tween(160)),
+            exit=shrinkVertically(tween(180),shrinkTowards=Alignment.Top)+fadeOut(tween(120))) {
+            // The menu floats over messages, so it needs its own opaque card.
+            Box(Modifier.padding(horizontal=12.dp).background(Paper, RoundedCornerShape(8.dp))) {
+                QuickActions(s,pick)
+            }
+        }
     }
 }
 
@@ -169,7 +183,8 @@ private suspend fun LazyListState.keepNoteVisible(key: String, opening: Boolean)
             .distinctUntilChangedBy { it?.size }
             .collect { item ->
                 if (item == null) return@collect
-                val limit = layoutInfo.viewportEndOffset - layoutInfo.beforeContentPadding
+                // The far edge of a reversed list sits under the floating header.
+                val limit = layoutInfo.viewportEndOffset - layoutInfo.afterContentPadding
                 val shift = if (opening) (item.offset + item.size - limit).coerceAtLeast(0)
                     else (item.offset - minOf(0, limit-item.size)).coerceAtMost(0)
                 if (shift != 0) scrollBy(shift.toFloat())
