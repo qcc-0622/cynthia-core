@@ -79,14 +79,16 @@ private fun outline(kind: NoteKind) = Path().apply {
 }
 
 @Composable fun InlineNote(kind: NoteKind, open: Boolean, notes: List<String>,
-                           unfinished: Boolean = false, toggle: () -> Unit) {
+                           unfinished: Boolean = false, solid: Boolean = false, toggle: () -> Unit) {
     AnimatedVisibility(visible=open,
         enter=expandVertically(tween(NOTE_ENTER_MS, easing=FastOutSlowInEasing), expandFrom=Alignment.Top) +
             fadeIn(tween(170, delayMillis=38)) + slideInVertically(tween(245)) { -minOf(it/5,16) },
         exit=shrinkVertically(tween(210), shrinkTowards=Alignment.Top) + fadeOut(tween(140))) {
         val accent = Accent
         val body = remember(notes) { notes.joinToString("\n\n") }
+        val card = Card
         Column(Modifier.padding(start=7.dp,top=3.dp,end=14.dp,bottom=2.dp)
+            .then(if (solid) Modifier.background(card, androidx.compose.foundation.shape.RoundedCornerShape(8.dp)) else Modifier)
             .clickable(interactionSource=null, indication=null, role=Role.Button,
                 onClickLabel="折叠" + kind.heading, onClick=toggle)
             .drawBehind {

@@ -58,6 +58,9 @@ import java.util.Locale
     }
     // The list fills the screen; the header and the input dock float over it.
     Box(Modifier.fillMaxSize()) {
+        if (s.painting) androidx.compose.foundation.Image(
+            androidx.compose.ui.res.painterResource(R.drawable.lune_painting), null,
+            Modifier.fillMaxSize(), contentScale=androidx.compose.ui.layout.ContentScale.Crop, alpha=.4f)
         LazyColumn(Modifier.fillMaxSize().padding(horizontal=12.dp), state, reverseLayout=true,
             verticalArrangement = Arrangement.spacedBy(if (s.compact) 9.dp else 15.dp, Alignment.Top),
             contentPadding = PaddingValues(top = chrome.top + 8.dp, bottom = chrome.bottom + 8.dp)) {
@@ -66,7 +69,7 @@ import java.util.Locale
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Art(0, Modifier.size(s.avatars.dp))
                         val visible = remember(draft,s.thoughtTag) { draft.orEmpty().livePreview(s.thoughtTag) }
-                        SelectionContainer { Txt(visible, s.size, Muted, Modifier.padding(horizontal=12.dp)) }
+                        SelectionContainer { Txt(visible, s.size, Muted, Modifier.padding(horizontal=12.dp).chip(s.painting)) }
                     }
                 }
             }
@@ -78,18 +81,18 @@ import java.util.Locale
                         val day = remember(line.time, zone) { line.day(zone) }
                         val earlier = remember(previous?.time, zone) { previous?.day(zone) }
                         if (day != null && day != earlier) {
-                            DateDivider(day.format(dayLabel), Modifier.padding(bottom = 9.dp))
+                            DateDivider(day.format(dayLabel), Modifier.padding(bottom = 9.dp), s.painting)
                         }
                     }
                     if (line.proactive) Txt("主动来信  ·  " + channel(line.source.substringAfter(':')),12,Accent,
-                        Modifier.padding(start=(s.avatars+10).dp,top=5.dp,bottom=3.dp))
+                        Modifier.padding(start=(s.avatars+10).dp,top=5.dp,bottom=3.dp).chip(s.painting))
                     val heartKey = "$key/heart"
                     Bubble(s, line, expanded[key] == true, expanded[heartKey] == true,
                         { flip(line.id,heartKey) }, actions = true) {
                         flip(line.id,key)
                     }
                     notes[line.id]?.takeIf { s.settings.yes("show_notes") || !s.demo }?.let { note ->
-                        Row(Modifier.padding(start=(s.avatars+10).dp)
+                        Row(Modifier.padding(start=(s.avatars+10).dp).chip(s.painting)
                             .clickable(onClickLabel="此刻的心情") { s.sheet = Sheet.MOOD }
                             .padding(vertical=3.dp),
                             verticalAlignment=Alignment.CenterVertically) {
@@ -106,14 +109,14 @@ import java.util.Locale
                         }
                         Txt("↑ ${last.count("input")}    ↓ ${last.count("output")}    命中 ${last.pct("cache_ratio")}$alert  ›",
                             13, if (alert.isBlank()) Muted else MaterialTheme.colorScheme.error,
-                            Modifier.padding(start=(s.avatars + 7).dp).clickable { s.sheet = Sheet.USAGE }
+                            Modifier.padding(start=(s.avatars + 7).dp).chip(s.painting).clickable { s.sheet = Sheet.USAGE }
                                 .padding(vertical=5.dp))
                     }
                 }
             }
             if (s.more) item { TextButton(onClick = s::older) { Text(if (s.loadingOlder) "读取中…" else "更早的消息") } }
             if (s.demo) item {
-                DateDivider("June 14, Sunday", Modifier)
+                DateDivider("June 14, Sunday", Modifier, s.painting)
             }
         }
         if (!nearBottom) {
@@ -204,10 +207,14 @@ private suspend fun LazyListState.keepNoteVisible(key: String, opening: Boolean)
 
 private val dayLabel = DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日  EEEE", Locale.CHINA)
 
-@Composable private fun DateDivider(text: String, modifier: Modifier) {
+// Small text that sits straight on the painting gets a solid chip to keep 4.5:1 contrast.
+@Composable fun Modifier.chip(on: Boolean): Modifier =
+    if (on) background(Paper, RoundedCornerShape(8.dp)).padding(horizontal=6.dp) else this
+
+@Composable private fun DateDivider(text: String, modifier: Modifier, painting: Boolean) {
     Row(modifier.fillMaxWidth().padding(horizontal=14.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f)) { DividerLine() }
-        Txt(text, 13, Accent, Modifier.padding(horizontal=14.dp), italic=true)
+        Txt(text, 13, Accent, Modifier.padding(horizontal=14.dp).chip(painting), italic=true)
         Box(Modifier.weight(1f)) { DividerLine() }
     }
 }
@@ -264,8 +271,8 @@ private val dayLabel = DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日  EEEE",
                 if (hasHeart) NoteMark(NoteKind.Heart,heartOpen,flipHeart)
             }
             key(line.version, s.thoughtTag) {
-                if (hasSummary) InlineNote(NoteKind.Summary,open,listOf(line.summary),toggle=toggle)
-                if (hasHeart) InlineNote(NoteKind.Heart,heartOpen,text.notes,text.unfinished,flipHeart)
+                if (hasSummary) InlineNote(NoteKind.Summary,open,listOf(line.summary),solid=s.painting,toggle=toggle)
+                if (hasHeart) InlineNote(NoteKind.Heart,heartOpen,text.notes,text.unfinished,s.painting,flipHeart)
             }
             if (actions && !mine) ReplyActions(s, line, text.preview)
         }
@@ -361,7 +368,8 @@ private val clockLabel = DateTimeFormatter.ofPattern("HH:mm", Locale.CHINA)
     val clock = remember(line.time) {
         runCatching { Instant.parse(line.time).atZone(zone).format(clockLabel) }.getOrNull()
     }
-    Row(Modifier.padding(start=(s.avatars - 6).dp), verticalAlignment=Alignment.CenterVertically) {
+    Row(Modifier.padding(start=(s.avatars - 6).dp).then(if (s.painting) Modifier.background(Paper, CircleShape) else Modifier),
+        verticalAlignment=Alignment.CenterVertically) {
         if (clock != null) Txt(clock, 12, Muted, Modifier.padding(start=10.dp, end=4.dp))
         MiniAction(Lucide.Copy, "复制") {
             scope.launch {

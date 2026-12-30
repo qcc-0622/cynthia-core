@@ -244,6 +244,11 @@ class ScreenTest : ScreenFixture() {
         settle()
         capture(view,"LETTER")
         getNode(view,"主动来信")
+        s.painting = true
+        settle()
+        capture(view,"PAINTING")
+        getNode(view,"主动来信")
+        s.painting = false
         controller.pause().stop().destroy()
     }
 }

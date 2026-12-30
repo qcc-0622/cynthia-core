@@ -150,6 +150,7 @@ import androidx.compose.foundation.text.KeyboardOptions
     }
     ThoughtPreferences(s)
     Toggle("宋体正文",s.serif) {s.serif=it;s.save("serif",if(it)1 else 0)}
+    Toggle("画作背景",s.painting) {s.painting=it;s.save("painting",if(it)1 else 0)}
     InfoLine("字号","${s.size} sp")
     Slider(s.size.toFloat(),{ s.size=kotlin.math.round(it).toInt() },valueRange=14f..23f,
         steps=8,onValueChangeFinished={s.save("size",s.size)})
