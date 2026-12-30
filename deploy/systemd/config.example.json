@@ -1,0 +1,15 @@
+{
+  "directory": "/var/lib/lune",
+  "persona_file": "/etc/lune/persona.txt",
+  "phone_token": "",
+  "brain_token": "",
+  "brain_url": "http://127.0.0.1:18081",
+  "brain_loopback_port": 18081,
+  "chat": "site::chat-model",
+  "outreach": [],
+  "draft": [],
+  "mood": [],
+  "summary_targets": [],
+  "include_portrait": false,
+  "ccr_delivery": false
+}

@@ -119,3 +119,9 @@
 
 - 用户确认正式应用名 Lune，Cynthia 仍为聊天对象。版本号 8，保留 app.ccr.mobile、原签名和 cynthia 渠道 ID。设备授权、网络协议、网关与记忆服务未改动。
 - 服务器由用户已有的 Agent 管理。deploy/preflight-agent.md 仅供用户转发，先收集脱敏部署条件。未联系该 Agent，未连接、部署或更改正式服务器，仍按隔离副本和本地模型验证。
+
+## 2026-12-30 · Lune 服务端 0.8.0
+
+- 仅更新 cynthia-core 工作区，Android 保持 0.7.1。测试与适配范围见 docs/07-roadmap.md 末段。无真实服务连接或数据操作。未推送、未将文件交给外部 Agent。
+- deploy/systemd/README.md 为原生路径。gateway_lab.systemd_entry 从专用配置读取凭证，在独立目录挂载单进程网关。HTTP 仅在 brain_loopback_port 与字面地址严格一致时启用。rehearsal 隔离测试使用临时环境，archive 是停写状态下的外部数据冷备。原 snapshot 只处理集成版双库。
+- 用户提供的服务器报告显示网关为 436af11 和一项未提交修改，原 venv 为 Python 3.10。不可直接替换该工作树。下次先由用户决定是否让当地 Agent 运行一次性测试单元。正式网关、Ombre、备份与反代变更均需单独安排，勿使用正式库进行测试。

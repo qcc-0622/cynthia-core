@@ -245,3 +245,10 @@ Core v7 完整测试连续两次各 118 项通过，格式检查 2 项通过。�
 - Android 名称和渠道显示改为 Lune，保留角色名 Cynthia。R8 Preview 构建和 16 项 Android 测试通过。使用 apksigner 与 aapt2 确认 0.7.0 和 0.7.1 的应用 ID、证书和权限列表相同，版本号从 7 升到 8。未进行真机覆盖安装。
 - 并行构建时 Python 全量测试 212 项中 211 项通过，test_timeout_never_retries_and_does_not_break_chat 在模拟的 100 ms 超时内只记录到一次调用。构建结束后保持同样的测试和超时值，单测连续三次及整个 test_affect 的 13 项复测通过。未改后端或放宽测试要求。
 - 另行执行 android/check_loopback.py，通过 Lune Android 与临时 Core 的回环集成测试。
+
+## 2026-12-30 · Lune 服务端 0.8.0
+
+- 只在工作区使用临时数据。Python 3.12 新虚拟环境安装 Gateway 436af11 和 Core 所需依赖并通过 pip check，保留解析版本清单。运行 python -B -m unittest discover -v 共 221 项通过。Android 版本和 API 路径不变。
+- gateway_lab.rehearsal 使用独立的网关 Python 源码副本。临时监听两个 127.0.0.1 端口，验证未授权拒绝、显式本机 HTTP 端口、MCP 模拟召回、合成聊天、事件补拉、用量、长轮询，以及停机后升级副本。新环境一次运行的峰值 RSS 为 73.1 MiB。未包含真实手机、真实记忆或模型计算。check_connected 另用本地 Qwen、Ombre 临时副本及 --scenario packing --require-ccr --launcher 验证记忆、对话和主动消息。
+- tests.check_systemd 按服务命令直接运行独立候选进程，验证两次启动、健康接口、设备鉴权和正常 SIGTERM 退出。本机无 systemd PID 1，系统模式 verify 无权限创建 /run/systemd，两个单元通过 systemd-analyze --user verify 语法检查。未验证系统级限制、真实挂载和开机行为。tests.check_nginx 使用临时解包的 Debian nginx 1.26.3 验证 nginx -t、旧路由、路径与查询、请求头和流式传输。东京 1.30 及站点的 TLS、权限和反代配置未修改、未验收。
+- gateway_lab.archive 针对冻结的外部目录，测试合成 SQLite WAL、目录和单文件、损坏或截断、文件新增、链接和目标覆盖拒绝。没有备份生产卷，未配置远端备份计划或执行线上回退。验收细节见 deploy/systemd/README.md。

@@ -1,0 +1,35 @@
+[Unit]
+Description=Gateway with Lune companion (single worker)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=120
+StartLimitBurst=2
+
+[Service]
+Type=simple
+User=lune
+Group=lune
+UMask=0077
+WorkingDirectory=/opt/lune/gateway
+StateDirectory=lune
+StateDirectoryMode=0700
+EnvironmentFile=/etc/lune/gateway.env
+Environment=PYTHONPATH=/opt/lune/core PYTHONUTF8=1 CYNTHIA_CONFIG=/etc/lune/config.json
+ExecStart=/usr/bin/env /opt/lune/venv/bin/python -sB -m gateway_lab.systemd_entry
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=60
+ProtectSystem=strict
+ReadWritePaths=/opt/lune/gateway/data
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

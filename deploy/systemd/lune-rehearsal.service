@@ -1,0 +1,26 @@
+[Unit]
+Description=Lune single-use isolated rehearsal
+
+[Service]
+Type=oneshot
+User=lune-lab
+Group=lune-lab
+WorkingDirectory=/opt/lune/core
+ExecStart=/usr/bin/env /opt/lune/venv/bin/python -sB -m gateway_lab.rehearsal /opt/lune/fixture
+Environment=PYTHONUTF8=1
+UMask=0077
+PrivateNetwork=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_UNIX
+TimeoutStartSec=90
+MemoryMax=256M
+CPUQuota=100%
+TasksMax=48

@@ -56,6 +56,7 @@ class Grant(Strict):
 class Settings(Strict):
     phone_token: SecretStr
     brain_url: str
+    brain_loopback_port: int | None = Field(default=None, ge=1, le=65535)
     brain_token: SecretStr
     persona_file: str
     directory: str
@@ -75,9 +76,17 @@ class Settings(Strict):
 
     @model_validator(mode="after")
     def configured(self):
-        url = httpx.URL(self.brain_url)
-        if url.scheme!="https" or not url.host or url.userinfo or url.query or url.fragment:
-            raise ValueError("Ombre requires a trusted HTTPS endpoint")
+        if self.brain_loopback_port is not None:
+            # Compare before URL normalization. No alternate IP spellings, DNS, paths or userinfo.
+            if self.brain_url != f"http://127.0.0.1:{self.brain_loopback_port}":
+                raise ValueError("Local Ombre requires the exact configured IPv4 loopback origin")
+        else:
+            try:
+                url = httpx.URL(self.brain_url)
+            except httpx.InvalidURL:
+                raise ValueError("Invalid Ombre URL") from None
+            if url.scheme!="https" or not url.host or url.userinfo or url.query or url.fragment:
+                raise ValueError("Ombre requires a trusted HTTPS endpoint")
         phone = self.phone_token.get_secret_value()
         if len(phone)<24 or not all(33<=ord(c)<127 for c in phone):
             raise ValueError("Provide a dedicated private device token")
@@ -123,6 +132,13 @@ def cloud(cfg):
     return HuaweiHealth(token,cfg.collectors,asleep_codes=cfg.asleep_codes)
 
 
+def brain_client(cfg, transport=None):
+    # Never forward the brain credential to a redirect, HTTP proxy or alternate origin.
+    return httpx.AsyncClient(base_url=cfg.brain_url, transport=transport,
+        headers={"X-Brain-Token":cfg.brain_token.get_secret_value()},
+        follow_redirects=False, trust_env=False)
+
+
 async def services_for(stack,cfg,*,model_transport=None,brain_transport=None):
     from gateway import settings, upstream, summarizer
     from gateway.services import mcp_client, tool_registry
@@ -159,9 +175,7 @@ async def services_for(stack,cfg,*,model_transport=None,brain_transport=None):
                               infer=providers[cfg.chat],summary_pool=pool,mcp=reads,**routes)
     inference = await stack.enter_async_context(httpx.AsyncClient(base_url="http://local.invalid",
         headers={"Authorization":"Bearer "+token},transport=httpx.ASGITransport(internal)))
-    brain = await stack.enter_async_context(httpx.AsyncClient(base_url=cfg.brain_url,
-        headers={"X-Brain-Token":cfg.brain_token.get_secret_value()},transport=brain_transport,
-        follow_redirects=False,trust_env=False))
+    brain = await stack.enter_async_context(brain_client(cfg, brain_transport))
     if cfg.include_portrait:
         response = await brain.get("/api/portrait")
         response.raise_for_status()
