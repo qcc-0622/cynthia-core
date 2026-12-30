@@ -12,6 +12,7 @@ from .context import ContextOverflow, Pair, Window, excerpts, snippet
 from .gateway import Gateway
 from .ombre import Ombre
 from .privacy import sensitive
+from .quotes import GUIDANCE, GUIDE_FROM, strip_tags
 from .tools import NOTE, SCHEMAS, revision
 
 
@@ -133,9 +134,13 @@ class Services:
 
     def _chat(self, job, recent, notes=(), memory=""):
         raw = [m for pair in recent for m in pair.messages()] + [job["messages"][-1]]
-        messages = [{"role": m["role"], "content": [_block(m["content"])]} for m in raw]
+        messages = [{"role": m["role"], "content": [_block(
+            strip_tags(m["content"]) if m["role"] == "assistant" else m["content"])]} for m in raw]
         if job.get("extras"):
             messages[-1]["content"][:0] = job["extras"]
+        if len(job["messages"][-1]["content"]) >= GUIDE_FROM:
+            # Outside the cached system prefix, and only where a quote can help.
+            messages[-1]["content"].insert(0, _block(GUIDANCE))
         if memory:
             messages[-1]["content"].insert(0, _block(f"【Ombre 参考资料】\n{memory}\n【当前消息】\n"))
         if notes:

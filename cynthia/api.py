@@ -13,9 +13,9 @@ from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, R
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from . import controls, delivery, initiative, media, profile, tools
+from . import controls, delivery, initiative, media, profile, quotes, tools
 from .telegram import Telegram
 from .integration import Services
 from .life import InvalidOutreach, SettingsChanged, SettingsUpdate, UnknownModel
@@ -35,6 +35,13 @@ class Message(BaseModel):
     attachment: media.Attachment | None = None
     replace: media.Replacement | None = None
     reply_to: str | None = Field(default=None, min_length=1, max_length=128)
+    quote: quotes.Quote | None = None
+
+    @model_validator(mode="after")
+    def consistent_quote(self):
+        if self.quote and self.reply_to is not None and self.reply_to != self.quote.source_message_id:
+            raise ValueError("reply_to differs from the quoted message")
+        return self
 
     @field_validator("client_message_id", "content", "reply_to")
     @classmethod
@@ -116,6 +123,7 @@ async def stream(runtime: Runtime, cursor: int, page: tuple[list, str | None],
     """Replay durable changes; deltas are disposable and never move the cursor."""
     last_attempt = None
     part = 0
+    quoted = False
     seen_profile = getattr(runtime, "profile_revision", 0)
     while True:
         if getattr(runtime, "profile_revision", 0) != seen_profile:
@@ -133,7 +141,11 @@ async def stream(runtime: Runtime, cursor: int, page: tuple[list, str | None],
                 turn_id = runtime.active[0]
                 attempt = runtime.attempt
                 if attempt != last_attempt:
-                    last_attempt, part = attempt, 0
+                    last_attempt, part, quoted = attempt, 0, False
+                quote = getattr(runtime, "quote", None)
+                if not quoted and quote and quote["attempt_id"] == attempt:
+                    quoted = True
+                    yield sse("quote", quote)
                 preview = runtime.preview
                 for index in range(part, len(preview)):
                     if runtime.attempt != attempt:
@@ -257,6 +269,7 @@ def create_app(db_path: Path, bindings: dict[str, str], *, model: Model | None =
         CursorExpired: (410, "cursor_expired"),
         profile.ProfileChanged: (409, "profile_changed"),
         profile.InvalidImage: (422, "invalid_image"),
+        quotes.QuoteMismatch: (422, "quote_mismatch"),
         ApiError: None,
     }
 
@@ -348,8 +361,10 @@ def create_app(db_path: Path, bindings: dict[str, str], *, model: Model | None =
             raise RequestValidationError([]) from None
         if message.client_message_id.startswith(("telegram:", "qq:", "wechat:")):
             raise RequestValidationError([])
+        options = {"quote": message.quote} if "quote" in message.model_fields_set or not message.replace else {}
         receipt, created = await app.state.runtime.submit(
-            device, message.client_message_id, message.content, message.reply_to, message.attachment, message.replace
+            device, message.client_message_id, message.content, message.reply_to, message.attachment, message.replace,
+            **options
         )
         if created:
             response.status_code = 202

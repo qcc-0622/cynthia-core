@@ -61,6 +61,10 @@ class Attachment(BaseModel):
 
 
 def decorate(db, message):
+    from . import quotes
+    quote = quotes.load(db, message["id"], message["version"]) if not message.get("deleted") else None
+    if quote:
+        message["quote"] = quote
     if message["role"] == "assistant":
         row = db.execute("SELECT note FROM answer_notes WHERE turn_id=? AND version=?",
                          (message["turn_id"], message["version"])).fetchone()
@@ -84,9 +88,13 @@ def context_blocks(db, turn_id):
                               ORDER BY seq DESC LIMIT 1""", (turn_id,turn_id,turn_id)).fetchone()
     if proactive:
         blocks.append({"type":"text","text":"【你刚发出的主动消息】\n"+proactive[0]})
-    quote = db.execute("""SELECT q.content FROM messages m JOIN messages q ON q.id=m.reply_to
+    from . import quotes
+    sentence = quotes.prompt_block(db, turn_id)
+    quote = None if sentence else db.execute("""SELECT q.content FROM messages m JOIN messages q ON q.id=m.reply_to
                            WHERE m.role='user' AND m.turn_id=? AND q.deleted=0""", (turn_id,)).fetchone()
-    if quote:
+    if sentence:
+        blocks.append({"type": "text", "text": sentence})
+    elif quote:
         blocks.append({"type": "text", "text": "【引用，仅作参考】\n" + quote[0][:2048]})
     file = db.execute("SELECT mime,data FROM attachments WHERE turn_id=?", (turn_id,)).fetchone()
     if file:

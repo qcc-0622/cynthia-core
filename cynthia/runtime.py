@@ -14,6 +14,7 @@ from .gateway import Incomplete, ToolDenied
 from .integration import Services
 from .metrics import Sample
 from .privacy import sensitive
+from .quotes import QuoteFilter
 from .store import Store
 from .tools import MAX_CALLS, NOTE, ToolCall, ToolRequest, continuation, revision
 
@@ -59,6 +60,8 @@ class Runtime:
         self.attempt: str | None = None
         self.pending_approval = None
         self.profile_revision = 0
+        self.quote: dict | None = None
+        self._sink = self._preview
 
     async def write(self, operation, *args, **kwargs):
         # One writer. Its executor drains before releasing the process lock,
@@ -66,10 +69,12 @@ class Runtime:
         call = partial(operation, *args, **kwargs)
         return await asyncio.get_running_loop().run_in_executor(self.writer, call)
 
-    async def submit(self, device, client_message_id, content, reply_to=None, attachment=None, replace=None, telegram=None, channel_input=None):
+    async def submit(self, device, client_message_id, content, reply_to=None, attachment=None, replace=None,
+                     telegram=None, channel_input=None, **options):
         """One acceptance point for native and compatible gateway clients."""
         receipt, created = await self.write(
-            self.store.submit, device, client_message_id, content, reply_to, attachment, replace, telegram, channel_input
+            self.store.submit, device, client_message_id, content, reply_to, attachment, replace, telegram,
+            channel_input, **options
         )
         if created:
             self.notify()
@@ -111,6 +116,7 @@ class Runtime:
     async def _process(self, job: dict):
         turn_id, attempt = job["id"], job["attempt_id"]
         self.preview = []
+        self.quote = None
         self.attempt = attempt
         task = asyncio.create_task(self._generate(job))
         self.active = (turn_id, task)
@@ -132,6 +138,8 @@ class Runtime:
             self.active = None
             self.attempt = None
             self.preview = []
+            self.quote = None
+            self._sink = self._preview
             # Release the original pending export even after failed regeneration.
             self.export_ready.set()
             self.notify()
@@ -142,18 +150,32 @@ class Runtime:
         if current["state"] != "running" or current["attempt_id"] != self.attempt:
             return
         sample = None
+        attempt = job["attempt_id"]
+
+        def found(quote):
+            if self.attempt == attempt:
+                self.quote = {"turn_id": job["id"], "attempt_id": attempt, **quote}
+                self.notify()
+
+        reply = QuoteFilter(job.get("quote_scope", []), self._preview, found)
+        self._sink = reply.feed
         async with asyncio.timeout(60):
             if self.services:
                 sample = await self._infer(job, self.services, current["memory_disabled"])
             else:
                 async for chunk in self.model(job["messages"]):
-                    self._preview(chunk)
+                    reply.feed(chunk)
+        reply.close()
         answer = "".join(self.preview)
         if not answer.strip():
             raise ValueError("Empty answer")
         delay = self.services.export_delay if self.services else None
+        quote = self.quote
+        if quote:
+            quote = {k: quote[k] for k in ("source_message_id", "text", "start", "end")}
         committed = await self.write(
-            self.store.complete, job["id"], job["attempt_id"], answer, export_delay=delay, sample=sample
+            self.store.complete, job["id"], job["attempt_id"], answer, export_delay=delay, sample=sample,
+            quote=quote,
         )
         if committed:
             self.delivery_ready.set()
@@ -254,7 +276,7 @@ class Runtime:
         payload["tool_names"] = selected
         payload["toolset_revision"] = revision(selected)
         if not selected:
-            _, sample = await self._stream_inference(services, payload, self._preview)
+            _, sample = await self._stream_inference(services, payload, self._sink)
             return sample
         return await self._with_tools(job, services, payload, used_memory=allowed != "disabled")
 
@@ -298,7 +320,7 @@ class Runtime:
             tool, sample = await self._stream_inference(services, payload, fragments.append)
             text = "".join(fragments)
             if tool is None:
-                self._preview(text)
+                self._sink(text)
                 return sample
             signature = (tool.name, tuple(sorted(tool.args.items())))
             if (len(seen_ids) >= MAX_CALLS or tool.call_id in seen_ids

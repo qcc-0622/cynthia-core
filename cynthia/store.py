@@ -8,7 +8,7 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 from uuid import uuid4
 
-from . import context, controls, delivery, initiative, life, media, metrics, profile, versions
+from . import context, controls, delivery, initiative, life, media, metrics, profile, quotes, versions
 from .privacy import sensitive
 
 
@@ -120,7 +120,8 @@ PRAGMA user_version=5;
 COMMIT;
 """
 
-_STEPS = [(profile.SCHEMA, profile.COLUMNS)]
+_STEPS = [(profile.SCHEMA, profile.COLUMNS), (quotes.SCHEMA, quotes.COLUMNS)]
+UNSET = object()
 LATEST = 17 + len(_STEPS)
 
 
@@ -271,16 +272,27 @@ class Store:
             (message_id, turn_id, role, content, reply_to, source, external_id, event_id),
         )
         db.execute("UPDATE events SET message_id=? WHERE id=?", (message_id, event_id))
+        return message_id
 
     def submit(self, binding: str, client_message_id: str, content: str,
-               reply_to: str | None = None, attachment=None, replace=None, telegram=None, channel_input=None) -> tuple[dict, bool]:
+               reply_to: str | None = None, attachment=None, replace=None, telegram=None, channel_input=None,
+               *, quote=UNSET) -> tuple[dict, bool]:
+        """quote: a quotes.Quote, None to send or edit without one, UNSET to inherit on edit."""
+        if quote is not UNSET and quote is not None and reply_to is None:
+            reply_to = quote.source_message_id
         with self._transaction(write=True) as db:
             row = db.execute(
-                """SELECT turn_id,content,reply_to FROM messages
+                """SELECT id,turn_id,content,reply_to,version FROM messages
                    WHERE source=? AND external_id=?""", (binding, client_message_id)
             ).fetchone()
             if row:
+                kept = quotes.load(db, row["id"], row["version"])
+                if reply_to is None and kept and row["reply_to"] == kept["source_message_id"]:
+                    reply_to = row["reply_to"]  # Inherited on edit or derived from the quote.
                 if (row["content"], row["reply_to"]) != (content, reply_to):
+                    raise Conflict
+                if quote is not UNSET and ((quote.source_message_id, quote.text) if quote else None) != (
+                        (kept["source_message_id"], kept["text"]) if kept else None):
                     raise Conflict
                 turn_id = row["turn_id"]
                 old = db.execute("SELECT name,mime,data FROM attachments WHERE turn_id=?", (turn_id,)).fetchone()
@@ -289,12 +301,22 @@ class Store:
                         or (tuple(prior) if prior else None) != ((replace.turn_id, replace.version) if replace else None)):
                     raise Conflict
             else:
+                saved = None
                 if replace:
-                    latest = db.execute("""SELECT turn_id FROM messages WHERE role='user' AND deleted=0
+                    latest = db.execute("""SELECT id,turn_id,version FROM messages WHERE role='user' AND deleted=0
                                            ORDER BY seq DESC LIMIT 1""").fetchone()
-                    if not latest or latest[0] != replace.turn_id:
+                    if not latest or latest[1] != replace.turn_id:
                         raise StaleTurn
+                    if quote is UNSET:
+                        saved = quotes.stored(quotes.load(db, latest[0], latest[2]))
+                        if saved and reply_to is None:
+                            reply_to = saved["source_message_id"]
                     self._erase(db, replace.turn_id, replace.version)
+                if quote is not UNSET and quote is not None:
+                    saved = quotes.validate(db, quote)
+                elif saved and not db.execute("SELECT 1 FROM messages WHERE id=? AND deleted=0",
+                                              (saved["source_message_id"],)).fetchone():
+                    saved = None
                 if reply_to is not None and not db.execute(
                     "SELECT 1 FROM messages WHERE id=? AND deleted=0", (reply_to,)
                 ).fetchone():
@@ -305,7 +327,8 @@ class Store:
                        SELECT ?,'queued',memory_paused OR ? FROM deployment""",
                     (turn_id, attachment is not None or sensitive(content)),
                 )
-                self._message(db, turn_id, "user", content, reply_to, binding, client_message_id)
+                message_id = self._message(db, turn_id, "user", content, reply_to, binding, client_message_id)
+                quotes.save(db, message_id, 1, saved)
                 if attachment:
                     db.execute("INSERT INTO attachments VALUES (?,?,?,?)",
                                (turn_id, attachment.name, attachment.mime, attachment.raw()))
@@ -320,11 +343,13 @@ class Store:
                 db.execute("INSERT OR IGNORE INTO telegram_inputs VALUES (?,?)", (turn_id,route))
                 db.execute("""INSERT INTO telegram_offsets VALUES (?,?) ON CONFLICT(route)
                               DO UPDATE SET offset=MAX(offset,excluded.offset)""", (route,offset))
-            receipt = db.execute(
-                """SELECT id AS message_id,seq,turn_id,'queued' AS state,event_id
+            receipt = dict(db.execute(
+                """SELECT id AS message_id,seq,turn_id,'queued' AS state,event_id,version
                    FROM messages WHERE turn_id=? AND role='user'""", (turn_id,)
-            ).fetchone()
-            return dict(receipt), row is None
+            ).fetchone())
+            version = receipt.pop("version")
+            receipt["quote"] = quotes.stored(kept) if row else saved
+            return receipt, row is None
 
     def profile(self) -> dict:
         with self._transaction() as db:
@@ -471,6 +496,8 @@ class Store:
             metrics.reselect(db, turn_id, target)
             db.execute("""INSERT INTO answer_notes SELECT turn_id,?,note FROM answer_notes
                           WHERE turn_id=? AND version=?""", (version + 1, turn_id, target))
+            db.execute("""INSERT INTO quotes SELECT message_id,?,source_message_id,text,start16,end16
+                          FROM quotes WHERE message_id=? AND version=?""", (version + 1, answer_id, target))
             self._event(db, "message.updated", turn_id, answer_id)
             return self._turn(db, turn_id)
 
@@ -489,6 +516,7 @@ class Store:
         db.execute("DELETE FROM mood_contacts WHERE ordinal=(SELECT ordinal FROM turns WHERE id=?)",
                    (turn_id,))
         db.execute("DELETE FROM answer_metrics WHERE turn_id=?", (turn_id,))
+        db.execute("DELETE FROM quotes WHERE message_id IN (SELECT id FROM messages WHERE turn_id=?)", (turn_id,))
         for row in versions.erase_turn(db, turn_id):
             self._event(db, "message.deleted", turn_id, row["id"])
         return self._turn(db, turn_id)
@@ -529,6 +557,7 @@ class Store:
             return dict(id=turn_id, attempt_id=attempt_id, run_id=regeneration or turn_id,
                         messages=messages, summary=context.excerpts(older), recent=recent, older=older,
                         extras=media.context_blocks(db, turn_id), cached=dict(cached) if cached else None,
+                        quote_scope=quotes.scope(db, turn_id),
                         edits=db.execute("SELECT edits FROM deployment").fetchone()[0])
 
     def _finish(self, db, turn_id, state):
@@ -559,7 +588,7 @@ class Store:
                 return self._turn(db, turn_id)
             return turn
 
-    def _resolve(self, turn_id, attempt_id, content, export_delay=None, error_code=None, sample=None):
+    def _resolve(self, turn_id, attempt_id, content, export_delay=None, error_code=None, sample=None, quote=None):
         with self._transaction(write=True) as db:
             turn = self._turn(db, turn_id)
             if turn["state"] != "running" or turn["attempt_id"] != attempt_id:
@@ -573,9 +602,11 @@ class Store:
                 export_delay = None
             if content is not None and turn["message_id"]:
                 answer_id = versions.replace_answer(db, turn_id, content, export_delay)
+                self._save_answer_quote(db, answer_id, quote)
                 self._event(db, "message.updated", turn_id, answer_id)
             elif content is not None:
-                self._message(db, turn_id, "assistant", content, turn["input_ids"][0], "core")
+                answer_id = self._message(db, turn_id, "assistant", content, turn["input_ids"][0], "core")
+                self._save_answer_quote(db, answer_id, quote)
                 delivery.queue_reply(db, turn_id, self.life.clock())
                 self.life.completed(db, turn_id)
                 if export_delay is not None and not turn["memory_disabled"]:
@@ -591,11 +622,20 @@ class Store:
             self._finish(db, turn_id, "completed" if content is not None else "failed")
             return True
 
+    @staticmethod
+    def _save_answer_quote(db, message_id, quote):
+        # Only a still-visible user message may be quoted by the reply.
+        if quote and db.execute("SELECT 1 FROM messages WHERE id=? AND role='user' AND deleted=0",
+                                (quote["source_message_id"],)).fetchone():
+            version = db.execute("SELECT version FROM messages WHERE id=?", (message_id,)).fetchone()[0]
+            quotes.save(db, message_id, version, quote)
+
     def complete(self, turn_id: str, attempt_id: str, content: str, *,
-                 export_delay: float | None = None, sample: metrics.Sample | None = None) -> bool:
+                 export_delay: float | None = None, sample: metrics.Sample | None = None,
+                 quote: dict | None = None) -> bool:
         if export_delay is not None and (not math.isfinite(export_delay) or export_delay < 0):
             raise ValueError("export_delay must be non-negative and finite")
-        return self._resolve(turn_id, attempt_id, content, export_delay, sample=sample)
+        return self._resolve(turn_id, attempt_id, content, export_delay, sample=sample, quote=quote)
 
     def fail(self, turn_id: str, attempt_id: str, error_code=None) -> bool:
         return self._resolve(turn_id, attempt_id, None, error_code=error_code)
