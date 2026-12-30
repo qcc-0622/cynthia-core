@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from cynthia.store import Store
+from cynthia.store import LATEST, Store
 from gateway_lab.report import TZ, companion_rows
 
 
@@ -111,6 +111,6 @@ class ReportTests(unittest.TestCase):
         self.db.initialize(mode="integration")
         self.db.initialize(mode="integration")
         with self.db._transaction() as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 17)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], LATEST)
             self.assertIn("usage_created_at", [r["name"] for r in db.execute("PRAGMA index_list(usage)")])
         self.assertEqual(companion_rows(self.db, self.start)[2]["chat"]["CNY"], 1500)

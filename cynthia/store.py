@@ -8,7 +8,7 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 from uuid import uuid4
 
-from . import context, controls, delivery, initiative, life, media, metrics, versions
+from . import context, controls, delivery, initiative, life, media, metrics, profile, versions
 from .privacy import sensitive
 
 
@@ -120,6 +120,24 @@ PRAGMA user_version=5;
 COMMIT;
 """
 
+_STEPS = [(profile.SCHEMA, profile.COLUMNS)]
+LATEST = 17 + len(_STEPS)
+
+
+def _migrate(db, version, schema, columns):
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        for table, column, ddl in columns:
+            if column not in {row[1] for row in db.execute(f"PRAGMA table_info({table})")}:
+                db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
+        for statement in filter(str.strip, schema.split(";")):
+            db.execute(statement)
+        db.execute(f"PRAGMA user_version={int(version)}")
+        db.execute("COMMIT")
+    except BaseException:
+        db.execute("ROLLBACK")
+        raise
+
 _COUNTS = ("input", "cache_read", "cache_write", "output", "amount_micros")
 _RECEIPT_FIELDS = ("model", "stop", "unit", *_COUNTS)
 
@@ -152,7 +170,7 @@ class Store:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with closing(sqlite3.connect(self.path)) as db, db:
             version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version not in range(18):
+            if version not in range(LATEST + 1):
                 raise RuntimeError(f"Unsupported database version: {version}")
             if mode is not None and version:
                 stored = "mock" if version == 1 else db.execute(
@@ -214,6 +232,10 @@ class Store:
                 db.executescript(delivery.SCHEMA)
             if version < 17 and db.execute("PRAGMA user_version").fetchone()[0] == 16:
                 db.executescript(delivery.MULTI_SCHEMA)
+            for step, (schema, columns) in enumerate(_STEPS, start=18):
+                # Chain 0.9 steps only from the exact previous version. Each is idempotent.
+                if db.execute("PRAGMA user_version").fetchone()[0] == step - 1:
+                    _migrate(db, step, schema, columns)
         with self._transaction(write=True) as db:
             if db.execute("PRAGMA user_version").fetchone()[0] >= 16:
                 delivery.recover(db, self.life.routes)
@@ -304,6 +326,22 @@ class Store:
             ).fetchone()
             return dict(receipt), row is None
 
+    def profile(self) -> dict:
+        with self._transaction() as db:
+            return profile.view(db)
+
+    def update_profile(self, body) -> dict:
+        with self._transaction(write=True) as db:
+            return profile.update(db, body)
+
+    def set_avatar(self, role, jpeg=None, size=None):
+        with self._transaction(write=True) as db:
+            return profile.set_avatar(db, role, jpeg, size)
+
+    def avatar(self, role):
+        with self._transaction() as db:
+            return profile.avatar(db, role)
+
     def attachment(self, turn_id):
         with self._transaction() as db:
             row = db.execute("SELECT * FROM attachments WHERE turn_id=?", (turn_id,)).fetchone()
@@ -328,8 +366,11 @@ class Store:
                 f"SELECT {_MESSAGE} FROM messages WHERE deleted=0 AND seq<=? ORDER BY seq DESC LIMIT ?",
                 (upper, limit + 1),
             ).fetchall()
-            return dict(messages=[media.decorate(db, dict(row)) for row in reversed(rows[:limit])],
-                        has_more=len(rows) > limit, cursor=cursor, revision=revision)
+            result = dict(messages=[media.decorate(db, dict(row)) for row in reversed(rows[:limit])],
+                          has_more=len(rows) > limit, cursor=cursor, revision=revision)
+            if before_seq is None:
+                result["profile"] = profile.view(db)
+            return result
 
     @staticmethod
     def _turn(db, turn_id):

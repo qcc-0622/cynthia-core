@@ -58,6 +58,7 @@ class Runtime:
         self.preview: list[str] = []
         self.attempt: str | None = None
         self.pending_approval = None
+        self.profile_revision = 0
 
     async def write(self, operation, *args, **kwargs):
         # One writer. Its executor drains before releasing the process lock,
