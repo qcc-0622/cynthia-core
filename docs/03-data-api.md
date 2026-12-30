@@ -2,7 +2,9 @@
 
 [返回设计索引](../README.md) · [服务接口](04-integrations.md) · [验收用例](07-roadmap.md)
 
-本页是 v0.7 契约草案。示例 ID 和金额均为虚构值，P1 和 P2 路径已在本地模拟服务实现，其余路径待开发。实现时以带版本的迁移和 OpenAPI 校验这些样例。
+**Android 0.8.2 · 服务端 0.8.0**。下文的 `/v1` 路径相对 Core 根地址。网关内嵌模式加前缀 `/api/companion`，例如 `GET /api/companion/v1/usage/latest`。Lune 的渠道 ID 保持 `cynthia`，旧配置键和包名继续兼容。
+
+本页同时收录设计目标、分阶段协议和迁移记录。早期的目标表结构与请求样例不等同于当前可用接口。改动前核对 [API 路由与权限](../cynthia/api.py)、[网关挂载](../gateway_lab/embedded.py)、[Android 请求](../android/app/src/main/java/app/ccr/mobile/Gateway.kt)及[验收范围](07-roadmap.md)。示例 ID 和金额均为虚构值。
 
 ## 一、如何表示一条连续对话
 
@@ -156,7 +158,7 @@ A 从事件 84 后接续，最终只新增 m43、m44 两条。即使 B 重复推
 - 取消与完成竞争时先成功提交终态者生效。部分字流不进入历史上下文。显式重新生成在原轮次内开启新尝试并关联旧版本，旧回复保留可查，已执行的写操作不得因重生成再次执行。
 - 删除消息需传播删除事件、清理本地缓存并使相应摘要失效。已提交到 Ombre 的内容单独列出，需有可核实的关联与删除回执；不支持联动时明确显示待人工处理。旧备份遵循独立保留期。
 
-## CCR 首批服务端接口 · v8 与 v9
+## Lune 首批服务端接口 · v8 与 v9
 
 [网关内嵌实验](experiments/ccr.md)下，以下所有路径及原对话接口统一加前缀 `/api/companion`。独立模拟服务没有此前缀。沿用 Bearer 设备凭证。生活、日记、日报只向唯一指定的主人设备开放。未认证返回 401，其他已绑定设备返回 403。缺少 life_binding 时不安装生活接口或启动时钟。
 
@@ -229,7 +231,7 @@ GET /v1/life/settings 后，保留原配置和 revision，修改 settings.mood_e
 - mood_model 为 null 时使用原离线规则。选择 demo 可按上面的测试清单改用主模型。开启时指定未授权模型返回 422。mood_calls_enabled 表示心情已启用且已选择可用模型。dry_run 只描述主动检查，不免除推理费用。
 - GET /v1/life/mood 的 latest.status 可为 offline_rules、queued、running、applied、skipped、failed 或 interrupted。queued 与 running 时聊天已完成，稍后重新读取。current 是随时间衰减的状态，latest 是最近一次接触时的状态。大幅变化按 note_threshold 产生 notes，关联原气泡的 message_id。space_until 表示暂不建议打扰的截止时间，单位为 Unix 秒。
 - GET /v1/life/mood/history?limit=40 倒序返回 items，最多 200 项。每项含 message_id、at、status、model_ref、label、instant 和 worry。关闭心情会清空这些记录，保留实际账单。改答不会重复分析，删除整轮会移除该轮记录并按保留的变化重新计算，无需重跑模型。
-- CCR 日报新增 mood_usage、pending.mood 和 companion_amount_micros.mood。后台调用不进入聊天命中率和最新一轮用量。单次用量可在原轮次 activity 的 usage 中按 purpose 为 mood 查看。
+- Lune 日报新增 mood_usage、pending.mood 和 companion_amount_micros.mood。后台调用不进入聊天命中率和最新一轮用量。单次用量可在原轮次 activity 的 usage 中按 purpose 为 mood 查看。
 
 ### 模型输出样例
 
@@ -285,14 +287,14 @@ model_wait 表示模型决定暂不联系。channel_rejected 表示选择超出�
 
 due 使用 Unix 秒。可查看最近 40 条计划。状态有 pending、claimed、completed、cancelled、expired 和 skipped。result_id 对应后续检查记录，completed 表示已完成复查。
 
-## CCR 0.3 · 消息操作与附件
+## Lune 0.3 · 消息操作与附件
 
 - POST /v1/messages 的扩展字段均可省略。示例 `{"client_message_id":"doc-1","content":"看看这个","attachment":{"name":"a.txt","mime":"text/plain","data":"SGVsbG8="}}`。每轮一份 JPEG（最多 128 KiB，长边最多 1600 像素）或 UTF-8 纯文本（最多 24 KiB），data 为标准 Base64。附件保存在 Core 数据库内，消息列表和事件只返回名称与类型。绑定设备按需 GET /v1/turns/{turn_id}/attachment。整轮删除时同时删除附件。原附件仅参与本轮及改答，不单独传入记忆或历史摘要，模型的回复本身仍可能提及文件内容。
 - 可用 reply_to 指定引用消息 ID，当前轮引用节选最多 2048 字。编辑重发提供新 client_message_id 及 `"replace":{"turn_id":"原轮次编号","version":1}`。只允许替换最新且未在生成的轮次。旧问答和所有旧版本在新消息入队的同一事务删除。新推理失败不会恢复原文本。已完成的写入及计费不撤销。冲突返回 409，重复提交同一请求返回同一编号。
 - POST /v1/messages/search 示例 `{"q":"面试","before_seq":120}`。按消息序号倒序，before_seq 可省，返回 messages 和 has_more，每页 30 条。只搜索可见消息正文。
 - 公开摘要为可选 thinking_summary 字段。内部网关仅转发供应商明确提供的公开摘要（例如 OpenAI 兼容增量 reasoning_summary），最多 2048 字。Core 将它与最终回复版本绑定，切换版本恢复对应摘要，整轮删除同时清除。缺少摘要就不显示星标。没有从原始思维链或聊天滚动摘要提取文字。
 
-## CCR 0.4 · 主人设备与后台额度
+## Lune 0.4 · 主人设备与后台额度
 
 只有 life_binding 对应的设备能读取下列接口。主设备以外的绑定返回 403，所有这些响应禁止缓存。无主人绑定时不挂载。配置主人绑定后，PUT /v1/memory 和 POST /v1/turns/{id}/memory/skip 同样限主人。
 
@@ -328,11 +330,11 @@ due 使用 Unix 秒。可查看最近 40 条计划。状态有 pending、claimed
 
 工具开关只作用于已授权的聊天工具。展示和调用前都校验权限，已发出的动作不保证撤销。当前受限于天气、日历两个只读适配器和独立沙箱笔记审批。笔记使用原有 approval 接口，逐次授权，超时拒绝。没有新增任意写工具和外发权限。
 
-## CCR 0.5 · 主动来信与单人私聊
+## Lune 0.5 · 主动来信与单人私聊
 
 v16 迁移只建空队列，不给旧配置增加发送许可。以下均使用临时数据库。可运行 `python -B -m unittest tests.test_telegram tests.test_outreach`，只用模拟传输。
 
-1. 在服务端设置唯一的主人绑定和渠道，向 `create_app` 或 `mount_companion` 显式传入 `enable_ccr_delivery=True` 才能启用 CCR 投递能力。接入 Telegram 需另传 `telegram=Telegram(token, owner_id, transport=...)`，并在 outreach 中绑定单独设备。测试必须注入 `httpx.MockTransport`，省略 transport 会访问 Telegram。服务端单独保管令牌。直接注入机器人便会轮询和回复普通私聊，无需允许主动联系。只支持独占长轮询，不能与 webhook 或另一个消费者同时使用。
+1. 在服务端设置唯一的主人绑定和渠道，向 `create_app` 或 `mount_companion` 显式传入 `enable_ccr_delivery=True` 才能启用 Lune 投递能力。接入 Telegram 需另传 `telegram=Telegram(token, owner_id, transport=...)`，并在 outreach 中绑定单独设备。测试必须注入 `httpx.MockTransport`，省略 transport 会访问 Telegram。服务端单独保管令牌。直接注入机器人便会轮询和回复普通私聊，无需允许主动联系。只支持独占长轮询，不能与 webhook 或另一个消费者同时使用。
 2. 主人读取 `GET /v1/life/channels`。例如 `{"delivery":["cynthia"],"available":["cynthia","telegram"],"dry_run":true}`，省略其余字段。delivery 表示服务器已配置的发送渠道，available 是当前可考虑的渠道。手机不能指定收件人。
 3. 先读取 `GET /v1/life/settings`，按需更新整份 settings 并带原 revision 提交。下例仅为其中的 outreach 字段。需另启用唤醒或定时检查。模型、信号和渠道须已绑定。
 
@@ -340,19 +342,19 @@ v16 迁移只建空队列，不给旧配置增加发送许可。以下均使用�
 {"channels":["cynthia","telegram"],"deliver":["cynthia"],"private_channels":["cynthia"],"sources":["todo"],"model":"economy","draft_model":"demo"}
 ```
 
-deliver 必须同时属于 channels 和服务端 delivery，需要草稿模型，默认空列表。dry_run 只表示所有主动发送都关闭。上例若模型选中 Telegram，仅生成私有草稿，绝不改发 CCR。关闭许可或改变收件人会阻止未发出的旧任务。无法撤回平台已经受理的消息。
+deliver 必须同时属于 channels 和服务端 delivery，需要草稿模型，默认空列表。dry_run 只表示所有主动发送都关闭。上例若模型选中 Telegram，仅生成私有草稿，绝不改发 Lune。关闭许可或改变收件人会阻止未发出的旧任务。无法撤回平台已经受理的消息。
 
 - 主动来信通过 `message.created` 和普通快照同步，来源为 `initiative:cynthia` 或 `initiative:telegram`。该轮只有一条 assistant，input_ids 为空，可以引用和删除，不能重新生成。服务端把这段话带给下一次集成模型请求，不触发新的心情分析、记忆导出或聊天计费。生成成本沿用 draft 账本。最新聊天用量保持指向最近一轮普通回复。
-- `GET /v1/life/alerts` 仅主人可读。返回 `{"latest":{"id":"sample","seq":42}}` 或 `{"latest":null}`。只查最后一次用户输入之后、未删除的 CCR 主动消息。设备自行按序号去重。Telegram 的消息不会再次触发 CCR 后台提醒。
-- `GET /v1/life/checks` 增加 delivery 和 attempts。未投递为 null。queued 等待、sending 正在发送、sent 已写入 CCR 或平台确认、skipped 已取消、failed 明确失败、unknown 待核对。sent 不代表对方已读。只将未进入投递流程的草稿返回给 `GET /v1/life/initiative`。
+- `GET /v1/life/alerts` 仅主人可读。返回 `{"latest":{"id":"sample","seq":42}}` 或 `{"latest":null}`。只查最后一次用户输入之后、未删除的 Lune 主动消息。设备自行按序号去重。Telegram 的消息不会再次触发 Lune 后台提醒。
+- `GET /v1/life/checks` 增加 delivery 和 attempts。未投递为 null。queued 等待、sending 正在发送、sent 已写入 Lune 或平台确认、skipped 已取消、failed 明确失败、unknown 待核对。sent 不代表对方已读。只将未进入投递流程的草稿返回给 `GET /v1/life/initiative`。
 - Telegram 仅处理一小时以内、绑定本人发送到私聊的普通文字，忽略群组、其他账号、命令和媒体。入站游标与消息同事务写入。`telegram:` 为保留的客户端消息编号前缀。只为首次完成的入站回复排队。超过 4096 字的回复发节选，原文留在共享会话。
 - 主动投递有效期五分钟，普通待发回复一小时。每次发送前重新检查目的地和有效性。仅对明确的 429 和 1 到 300 秒内的 retry_after 重试，最多三次尝试。超时、回执不匹配和重启时处于发送中的任务记为 unknown，不自动重发。只有确认的 Telegram 主动消息才同步进共享聊天。
 
-## CCR 0.7 · 私聊、提醒和健康
+## Lune 0.7 · 私聊、提醒和健康
 
 路径相对于挂载点 `/api/companion`。以下请求均使用主人设备的 Bearer 凭证。其他已绑定设备返回 403。响应禁止缓存。
 
-- `GET /v1/life/alerts?after=41&wait=18` 最多等待 18 秒。wait 允许 0 到 20 的整数秒。正数只返回超过 after 的最新有效 CCR 来信，例如 `{"latest":{"id":"sample","seq":42},"wait_supported":true}`。超时返回 `{"latest":null,"wait_supported":true}`。省略 wait 或设为 0 仍按旧版直接读最新一条，客户端自行比较序号。返回值不含正文。
+- `GET /v1/life/alerts?after=41&wait=18` 最多等待 18 秒。wait 允许 0 到 20 的整数秒。正数只返回超过 after 的最新有效 Lune 来信，例如 `{"latest":{"id":"sample","seq":42},"wait_supported":true}`。超时返回 `{"latest":null,"wait_supported":true}`。省略 wait 或设为 0 仍按旧版直接读最新一条，客户端自行比较序号。返回值不含正文。
 - `GET /v1/life/health/huawei` 仅在服务端装载采集器时注册。示例为 `{"as_of":"2026-12-30T12:00:00+08:00","steps":6248,"sleep_minutes":452,"bpm":72,"oxygen":98.0}`。云端步数从北京时间零点开始，其他三项为近 24 小时的睡眠分钟数、平均心率和最新血氧百分数。缺失值为 null。样本只计完整落在时间窗内的区间，重叠步数不合计。采集失败或分页未完成返回 502。令牌和采集器由服务端配置，不接受客户端传入地址。不会自动写入消息或记忆。
 - `GET /v1/life/channels` 的 bound 表示绑定，available 表示当前可供主动决策使用，delivery 表示服务端允许配置主动投递的范围。实际发送还需主人开启并通过发送前复查。QQ 与微信的被动回复不需要主动权限。
-- 数据库 v17 迁移保留原投递记录，按渠道、绑定目标、平台消息号去重。仅接受绑定私聊文本。平台确认后的主动消息来源新增 `initiative:qq` 和 `initiative:wechat`，与其他渠道共享历史，不再触发 CCR 来信提醒。聊天原文可能包含手写标签，其他平台的文字客户端会收到原文。
+- 数据库 v17 迁移保留原投递记录，按渠道、绑定目标、平台消息号去重。仅接受绑定私聊文本。平台确认后的主动消息来源新增 `initiative:qq` 和 `initiative:wechat`，与其他渠道共享历史，不再触发 Lune 来信提醒。聊天原文可能包含手写标签，其他平台的文字客户端会收到原文。

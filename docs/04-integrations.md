@@ -2,6 +2,10 @@
 
 [返回设计索引](../README.md) · [用例和里程碑](07-roadmap.md)
 
+## 当前内嵌方式
+
+[网关启动器](../gateway_lab/launch.py)通过 [mount_companion](../gateway_lab/embedded.py) 加载 Core。设备访问 `/api/companion/v1`，内部推理走进程内 ASGI 传输。网关日记沿用原服务，Lune 日报合并旧归档与新调用。内嵌配置支持 Ombre 召回，使用 `export_delay=None` 关闭自动写回。下文 P2、P3 记录不同阶段的隔离验证，单项通过不代表正式启用。[查看总架构](02-architecture.md)
+
 ## 先划清现有接口与拟新增接口
 
 | 当前实现 | 对 Core 的影响 |
@@ -100,7 +104,7 @@ Core 向 Gateway 发起 `POST /internal/v1/inferences`。只允许隔离网络�
 
 同一 run_id 在这一轮的所有上游调用间保持不变。工具续调携带前序完整的工具请求和对应结果，不能只发一段天气文本。每轮模型响应只在收到协议终止事件后生效。
 
-**计费与历史的原子性。** Gateway 先以 attempt_id 登记受理，转发后独立结算。Core 即使在提交终稿前崩溃，也能用未决 ID 对账。原监控页按 assistant 行统计，保持原样。内嵌实验由 CCR 日报在读取时合并旧归档和新账本，不为兼容统计虚构聊天行。内部调用不参加旧聊天重生成去重、记忆写入或保活请求重放。
+**计费与历史的原子性。** Gateway 先以 attempt_id 登记受理，转发后独立结算。Core 即使在提交终稿前崩溃，也能用未决 ID 对账。原监控页按 assistant 行统计，保持原样。内嵌实验由 Lune 日报在读取时合并旧归档和新账本，不为兼容统计虚构聊天行。内部调用不参加旧聊天重生成去重、记忆写入或保活请求重放。
 
 每次尝试返回或可查询独立回执。例中数值为测试数据，金额单位为元的百万分之一。
 
@@ -181,7 +185,7 @@ v11 迁移要求 SQLite 3.35 或更新版本。迁移在事务内扩展 usage �
 
 ## 自主联系判断的网关接入
 
-`mount_companion(..., outreach=adapters)` 接收 cynthia.outreach.Adapters。以下仅为组装示例。Endpoint 的 binding 是原生来源名，必须对应唯一已绑定的私聊设备。Cynthia 对应主人。ready 只读本地适配器就绪状态，不能试发消息。可用表示具备联系条件，不能推断主人正在看手机。所有真实平台桥接仍待接入。
+`mount_companion(..., outreach=adapters)` 接收 cynthia.outreach.Adapters。以下仅为组装示例。Endpoint 的 binding 是原生来源名，必须对应唯一已绑定的私聊设备。渠道 `cynthia` 对应主人的 Lune。ready 只读本地适配器就绪状态，不能试发消息。可用表示具备联系条件，不能推断主人正在看手机。所有真实平台桥接仍待接入。
 
 ```python
 adapters = Adapters(
@@ -203,7 +207,7 @@ gateway_lab/contact_sources.py 从网关最近十项日记中识别 24 小时内
 
 `gateway_lab/connected.py` 从网关副本的指定上游配置解析站点、模型、密钥组、计价和币种，要求明确的站点名及模型名。只接受进程内 ASGI 模型端点，不回落到普通代理，不请求外部服务。临时文件提供人设，include_portrait 可选读取 Ombre 副本的 /api/portrait。客户端使用副本的 MCP breath，关闭记忆投递。检索可能改变副本的活跃度，禁止传入正式记忆服务。
 
-联调脚本只复制两个可信仓库中的 Python 源文件，在临时目录创建全新的配置和合成记忆。推理使用 Qwen3-0.6B Q4_K_M GGUF、llama-cpp-python 0.3.16 和 CPU，OpenAI 格式通过进程内适配器传递。决策使用 JSON 语法限制在 Cynthia 和等待之间，聊天及草稿为自由生成。Ombre 的记忆提取、向量和时间场景使用测试数据。模型会受到权重版本、硬件和解码行为影响，允许其选择等待。该实验不能替代角色表现、生产时延或费用的验证。
+联调脚本只复制两个可信仓库中的 Python 源文件，在临时目录创建全新的配置和合成记忆。推理使用 Qwen3-0.6B Q4_K_M GGUF、llama-cpp-python 0.3.16 和 CPU，OpenAI 格式通过进程内适配器传递。决策使用 JSON 语法限制在 Lune 和等待之间，聊天及草稿为自由生成。Ombre 的记忆提取、向量和时间场景使用测试数据。模型会受到权重版本、硬件和解码行为影响，允许其选择等待。该实验不能替代角色表现、生产时延或费用的验证。
 
 安装 Core、网关和 requirements-ombre-lab.txt 所列测试依赖，另装 llama-cpp-python 0.3.16。准备本地 GGUF 后在仓库根目录执行以下命令。代码不下载模型或上传任何数据。
 

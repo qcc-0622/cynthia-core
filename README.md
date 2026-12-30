@@ -2,7 +2,7 @@
 
 Lune 是一个个人使用的原生 Android 聊天客户端。Cynthia Core 在服务端维护一条连续的私人对话，可以嵌入 Cynthia Gateway。比如，早上在手机里说“下午去面试”，下午从另一个绑定的私聊入口发“结束啦”，同一个角色可以接着早上的话聊。回到手机，两边的消息都在这条对话里。
 
-**Android 0.8.2** · **服务端 0.8.0** · [安卓使用与构建](android/README.md) · [服务端演练](deploy/systemd/README.md) · [验收记录](docs/07-roadmap.md)
+**Android 0.8.2** · **服务端 0.8.0** · [总架构图](docs/02-architecture.md#当前架构) · [多 Agent 协作](docs/08-collaboration.md) · [安卓使用与构建](android/README.md) · [服务端演练](deploy/systemd/README.md) · [验收记录](docs/07-roadmap.md)
 
 ![聊天、生活、设置之间滑动的实心胶囊](docs/preview/tabs.gif)
 
@@ -36,6 +36,10 @@ cd android
 - **设置**　管理设备连接、模型、工具权限、后台预算、联系渠道、字体及主题。开启手机通知和允许服务端主动发送是两项独立设置。
 
 ## 服务端与数据流
+
+**部署在一起，职责分开。** Gateway 启动时加载 Core，在同一进程处理私聊、模型和工具调用。Ombre Brain 继续独立运行。当前内嵌启动配置支持按需召回，关闭新对话自动写回。详见[总架构图与请求时序](docs/02-architecture.md)。
+
+不同入口共享上下文，消息只投递到对应渠道。普通 Orange Chat 网关凭证仍走原有路径。共享对话需要专门绑定，旧历史不会自动导入。
 
 | 模块 | 职责 |
 | --- | --- |
@@ -137,6 +141,7 @@ python -m unittest -v tests.test_summary
 | 他何时主动、如何选模型、怎么算钱 | [自主生活与预算](docs/05-life.md) |
 | 如何隔离两台机器，怎样恢复 | [部署、备份与回退](docs/06-operations.md) |
 | 下一步做什么，如何判断完成 | [路线与验收](docs/07-roadmap.md) |
+| 多个 Agent 如何分工和交接 | [协作流程](docs/08-collaboration.md) · [当前交接](.agent/HANDOFF.md) |
 
 ## 下一次集成验收
 
