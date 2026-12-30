@@ -1,5 +1,6 @@
 """Explicit integration with a trusted Gateway instance and an isolated Ombre copy."""
 
+import time
 from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
 from secrets import token_urlsafe
@@ -43,9 +44,16 @@ async def _provider(stack, ref, transport):
     return StreamProvider(client, protocol=site.api_format, upstream=name, model=model, price=price)
 
 
+def cached_balance_ok(site):
+    """Read only the resident Gateway monitor, without fetching or triggering alerts."""
+    from gateway.services import balance_guard
+    entry = balance_guard._last_balances.get(site)
+    return bool(entry and entry.get("low") is False and 0 <= time.time() - entry["at"] <= 7200)
+
+
 @asynccontextmanager
 async def connected_services(*, ledger, persona_file, brain_client, chat, outreach=(), drafts=(),
-                             moods=(), transport, include_portrait=False):
+                             moods=(), transport, include_portrait=False, background_costs=(), mcp=None, tools=()):
     """Caller supplies the isolated MCP client. No exports, external writes or public chat proxy."""
     if not isinstance(transport, httpx.ASGITransport):
         raise ValueError("An in-process model endpoint is required")
@@ -69,10 +77,11 @@ async def connected_services(*, ledger, persona_file, brain_client, chat, outrea
         token = token_urlsafe(32)
         routes = {purpose + "_providers": {ref: providers[ref] for ref in refs}
                   for purpose, refs in groups.items() if purpose != "chat"}
-        internal = create_gateway(ledger, token=token, models=groups, infer=providers[chat], **routes)
+        internal = create_gateway(ledger, token=token, models=groups, infer=providers[chat], mcp=mcp, **routes)
         client = await stack.enter_async_context(httpx.AsyncClient(
             transport=httpx.ASGITransport(internal), base_url="http://internal.invalid",
             headers={"Authorization": "Bearer " + token}))
         yield Services(Gateway(client), Ombre(brain_client), persona, chat, export_delay=None,
-                       recall_timeout=8, mood_models=groups["mood"], outreach_models=groups["outreach"],
+                       recall_timeout=8, background_costs=background_costs, tools=tools,
+                       balance_ok=cached_balance_ok, mood_models=groups["mood"], outreach_models=groups["outreach"],
                        draft_models=groups["draft"])

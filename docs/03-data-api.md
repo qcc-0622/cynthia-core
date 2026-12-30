@@ -291,3 +291,39 @@ due 使用 Unix 秒。可查看最近 40 条计划。状态有 pending、claimed
 - 可用 reply_to 指定引用消息 ID，当前轮引用节选最多 2048 字。编辑重发提供新 client_message_id 及 `"replace":{"turn_id":"原轮次编号","version":1}`。只允许替换最新且未在生成的轮次。旧问答和所有旧版本在新消息入队的同一事务删除。新推理失败不会恢复原文本。已完成的写入及计费不撤销。冲突返回 409，重复提交同一请求返回同一编号。
 - POST /v1/messages/search 示例 `{"q":"面试","before_seq":120}`。按消息序号倒序，before_seq 可省，返回 messages 和 has_more，每页 30 条。只搜索可见消息正文。
 - 公开摘要为可选 thinking_summary 字段。内部网关仅转发供应商明确提供的公开摘要（例如 OpenAI 兼容增量 reasoning_summary），最多 2048 字。Core 将它与最终回复版本绑定，切换版本恢复对应摘要，整轮删除同时清除。缺少摘要就不显示星标。没有从原始思维链或聊天滚动摘要提取文字。
+
+## CCR 0.4 · 主人设备与后台额度
+
+只有 life_binding 对应的设备能读取下列接口。主设备以外的绑定返回 403，所有这些响应禁止缓存。无主人绑定时不挂载。配置主人绑定后，PUT /v1/memory 和 POST /v1/turns/{id}/memory/skip 同样限主人。
+
+| 方法与路径 | 用途 |
+|---|---|
+| GET /v1/controls | 当前 revision、settings、按币种的 usage、后台费用上限 routes、最近阻止原因 blocked |
+| PUT /v1/controls | 交回 revision 和完整 settings。并发冲突为 409，拒绝未配置的工具，提交成功后版本加一 |
+| GET /v1/controls/tools | 网关白名单与实际可用性，包含名称、风险、主人开关及审批资格。只会缩减权限 |
+| GET /v1/controls/cache | 最多 30 条可见已选回复的最终推理统计，按消息倒序，剔除历史版本、已删除轮次、辅助任务和工具中间调用 |
+| GET /v1/controls/recall | 最近一次成功回复实际采用的 Ombre 文本节选和轮次 ID，最多 4096 字。只驻留在 Core 进程内，不写 SQLite，不重新调用 Ombre。无记录时返回空对象 |
+
+合成示例，单位为该币种的百万分之一。更新时保留读取到的其余设置，省略的字段会恢复默认值。
+
+```json
+{
+  "revision": 0,
+  "settings": {
+    "enabled": true,
+    "economy": true,
+    "balance_guard": false,
+    "CNY": {"day": 2000000, "month": 40000000, "summary": 1200000, "mood": 400000, "outreach": 300000, "draft": 300000},
+    "credits": {"day": 0, "month": 0, "summary": 0, "mood": 0, "outreach": 0, "draft": 0},
+    "disabled_tools": []
+  }
+}
+```
+
+日、月按北京时间零点切分，与缓存日报默认凌晨五点不同。四个用途字段是各自的每日限额。开启预算时 0 代表暂停。计入当期已结算和当期仍未决的预留，历史未决按原发起周期占用，held 包括所有未决预留。拒绝原因包括 limit、unknown_price、unverified 和 balance。预算只涵盖经过 Core 的这四类后台推理，前台对话和网关其他任务单独计账。
+
+服务端通过 Services.background_costs 显式注入元组。每个 Ceiling 为某个用途和模型指定最坏情况下单次调度总费用，需包含重试和轮询池的所有分次费用。例如 `Ceiling(purpose="mood", model="economy", unit="CNY", amount=8000, sites=("lab",))`。只允许已配置模型。启用后无报价则跳过，未决账单无预留、当月结算超过配置上限或单位不符会阻止继续调用。上游实际收费与报价不一致时，无法追回已经发生的费用。未启用时保留原有隔离实验行为。
+
+同一 SQLite 写事务检查限额、选模型、记录待结算项和预留。结算复用 usage 的幂等账本。经济模式仅在原模型无法使用时选择该用途同一币种内更便宜的已配置模型。摘要固定使用原有池。可选 balance_guard 由 Services.balance_ok 读取网关内存中的余额监控信号，所有绑定站点须有两小时以内且未低于提醒线的记录，缺失时不发起。此入口不主动联网查余额，也不调用告警服务。
+
+工具开关只作用于已授权的聊天工具。展示和调用前都校验权限，已发出的动作不保证撤销。当前受限于天气、日历两个只读适配器和独立沙箱笔记审批。笔记使用原有 approval 接口，逐次授权，超时拒绝。没有新增任意写工具和外发权限。

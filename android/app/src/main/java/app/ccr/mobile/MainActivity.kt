@@ -211,6 +211,7 @@ val LocalArt = staticCompositionLocalOf<ImageBitmap> { error("No art") }
                         if (!keyboard && (s.page == Screen.CHAT || s.page in lifeTabs || s.page == Screen.SETTINGS))
                             Tabs(s)
                     }
+                    key(s.workingTurn,s.workingAttempt) { Approval(s) }
                     SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
                     s.sheet?.let {
                         ModalBottomSheet(onDismissRequest = { s.sheet = null }, containerColor = Paper,

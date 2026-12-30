@@ -27,7 +27,7 @@ fun Obj.whenText(key: String, format: String="MM/dd  HH:mm") = num(key)?.let {
     Instant.ofEpochSecond(it.toLong()).atZone(beijing).format(DateTimeFormatter.ofPattern(format))
 } ?: "—"
 private val words = mapOf(
-    "calendar" to "查看日程", "todo" to "查看待办", "review" to "回看近况", "memory" to "查看记忆",
+    "budget_blocked" to "后台预算不足或费用未知", "calendar" to "查看日程", "todo" to "查看待办", "review" to "回看近况", "memory" to "查看记忆",
     "diary" to "回看日记", "pending" to "待回看", "claimed" to "处理中", "completed" to "已完成",
     "cancelled" to "已取消", "expired" to "已过期", "skipped" to "已跳过", "wait" to "选择等待",
     "contact" to "考虑联系", "reviewing" to "正在查看", "keepalive" to "主动存续", "mood" to "心情唤醒",

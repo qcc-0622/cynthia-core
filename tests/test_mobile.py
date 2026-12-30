@@ -65,6 +65,7 @@ class MobileTests(unittest.IsolatedAsyncioTestCase):
             for invalid in (dict(data="!"), dict(name="../x"), dict(mime="image/jpeg"),
                             dict(data="YWFh"*8193), dict(mime="video/xyz")):
                 self.assertEqual((await c.post("/v1/messages", json=msg | {"attachment":doc | invalid})).status_code, 422)
+            self.assertEqual((await c.post("/v1/messages", content=b" "*393217)).status_code, 413)
             tid = (await c.post("/v1/messages", json=msg)).json()["turn_id"]
             await self.lab.wait(tid)
             self.assertIn("咖啡", str(self.lab.calls[-1]))

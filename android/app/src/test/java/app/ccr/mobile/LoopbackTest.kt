@@ -36,6 +36,17 @@ class LoopbackTest {
                     other.call("life/settings")
                     fail("Other channel must not read private settings")
                 } catch (e: Status) { assertEquals(403, e.code) }
+                val controls=phone.call("controls")
+                assertEquals(0L,controls.long("revision"))
+                val change=buildJsonObject {
+                    put("revision",0)
+                    put("settings",controls.obj("settings").with("enabled", JsonPrimitive(true)))
+                }
+                assertTrue(phone.call("controls","PUT",change).obj("settings").yes("enabled"))
+                try {
+                    other.call("controls/cache")
+                    fail("Other channel must not read cache history")
+                } catch(e:Status) { assertEquals(403,e.code) }
                 val first = phone.post("phone-1","下午有面试")
                 assertEquals(first.str("turn_id"),phone.post("phone-1","下午有面试").str("turn_id"))
                 var part: Partial? = null

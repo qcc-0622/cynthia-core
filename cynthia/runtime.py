@@ -43,6 +43,8 @@ class Runtime:
     def __init__(self, store: Store, model: Model, writer: ThreadPoolExecutor,
                  services: Services | None = None):
         self.services = services
+        store.services = services
+        self.last_recall = None
         self.export_ready = asyncio.Event()
         self.mood_ready = asyncio.Event()
         self.writer = writer
@@ -215,6 +217,7 @@ class Runtime:
         return None
 
     async def _infer(self, job: dict, services: Services, memory_disabled: bool):
+        self.last_recall = None
         history = services.history(job)
         cached = None
         if services.summary and not memory_disabled:
@@ -230,7 +233,9 @@ class Runtime:
         if services.tools:
             with suppress(TimeoutError):
                 async with asyncio.timeout(2):
-                    selected = await services.gateway.available_tools(services.tools)
+                    tools = await asyncio.to_thread(self.store.permitted_tools, services.tools)
+                    if tools:
+                        selected = await services.gateway.available_tools(tools)
         allowed = await self.write(
             self.store.reserve_inference, job["id"], job["attempt_id"], services.model_ref, state
         )
@@ -238,6 +243,10 @@ class Runtime:
             raise RuntimeError("Inactive or duplicate attempt")
         payload = services.prepare(job, history, None if allowed == "disabled" else cached,
                                    memory if allowed == "ok" else "")
+        if (allowed == "ok" and memory and any(
+                b.get("text") == f"【Ombre 参考资料】\n{memory}\n【当前消息】\n"
+                for b in payload["messages"][-1]["content"])):
+            self.last_recall = (job["id"], job["attempt_id"], memory[:4096])
         payload["tool_names"] = selected
         payload["toolset_revision"] = revision(selected)
         if not selected:

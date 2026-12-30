@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -11,7 +12,7 @@ from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from . import initiative
+from . import controls, initiative
 from .integration import _block, _request
 
 if TYPE_CHECKING:
@@ -240,10 +241,14 @@ def reserve(life, job):
         if count >= job.options.model_daily_cap:
             return None
         attempt = uuid4().hex
+        model, cost = controls.authorize(db, life.store.services, "outreach", job.options.model)
+        if not model:
+            return "budget_blocked"
         db.execute("""INSERT INTO usage(attempt_id,turn_id,model_ref,recall_state,purpose)
-                      VALUES (?,?,?,'empty','outreach')""", (attempt, job.turn_id, job.options.model))
+                      VALUES (?,?,?,'empty','outreach')""", (attempt, job.turn_id, model))
+        controls.hold(db, attempt, cost)
         db.execute("UPDATE contact_reviews SET attempt_id=? WHERE check_id=?", (attempt, job.check_id))
-        return attempt
+        return attempt, model
 
 
 TIMEOUT = 12
@@ -263,11 +268,15 @@ async def decide(life, runtime, job, signals):
         return None, "private_unavailable" if private else "no_available_channel"
     if job.options.model not in life.review_models:
         return None, "model_unavailable"
-    attempt = await runtime.write(reserve, life, job)
-    if not attempt:
+    admission = await runtime.write(reserve, life, job)
+    if admission == "budget_blocked":
+        return None, "budget_blocked"
+    if not admission:
         return None, "model_daily_cap"
+    attempt, model = admission
     parts = []
     payload = _request_choice(job, signals, channels, attempt, life.adapters.endpoints)
+    payload["model_ref"] = model
     async with asyncio.timeout(TIMEOUT):
         await runtime._stream_inference(runtime.services, payload, parts.append)
     choice = Choice.model_validate_json("".join(parts))
@@ -317,6 +326,7 @@ async def evaluate(life, runtime, job):
                 draft = await initiative.compose(life, runtime, job, channel, signals)
                 if draft is None:
                     channel, reason = None, "draft_withheld"
-    except Exception:
+    except Exception as exc:
+        logging.getLogger(__name__).warning("Contact review unavailable (%s)", type(exc).__name__)
         channel, reason = None, "review_failed"
     await runtime.write(finish, life, job, signals, channel, reason, draft)

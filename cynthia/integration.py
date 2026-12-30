@@ -3,9 +3,11 @@
 import asyncio
 import json
 import math
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from uuid import uuid4
 
+from .controls import Ceiling
 from .context import ContextOverflow, Pair, Window, excerpts, snippet
 from .gateway import Gateway
 from .ombre import Ombre
@@ -89,6 +91,8 @@ class Services:
     mood_models: tuple[str, ...] = ()
     outreach_models: tuple[str, ...] = ()
     draft_models: tuple[str, ...] = ()
+    background_costs: tuple[Ceiling, ...] = ()
+    balance_ok: Callable[[str], bool] | None = None
 
     def __post_init__(self):
         for names in (self.mood_models, self.outreach_models, self.draft_models):
@@ -97,6 +101,11 @@ class Services:
                            or sensitive(m) for m in names)
                     or len(set(names)) != len(names)):
                 raise ValueError("Invalid background models")
+        models = {"mood": self.mood_models, "outreach": self.outreach_models,
+                  "draft": self.draft_models, "summary": (self.summary.model_ref,) if self.summary else ()}
+        if (len({(c.purpose,c.model) for c in self.background_costs}) != len(self.background_costs)
+                or any(c.model not in models[c.purpose] for c in self.background_costs)):
+            raise ValueError("Duplicate or unconfigured background model")
         if not self.persona.strip() or not self.model_ref.strip():
             raise ValueError("Missing persona or model reference")
         if not math.isfinite(self.recall_timeout) or self.recall_timeout <= 0:

@@ -87,15 +87,18 @@ import androidx.compose.foundation.text.KeyboardOptions
             Entry("联系渠道",icon=Lucide.MessageCircle) { s.go(Screen.CHANNELS) }
             Heading("工具与服务")
             Entry("缓存监控",s.data("usage/daily").obj("today").pct("hit_rate",1),Lucide.Database) {s.go(Screen.CACHE)}
+            Entry("后台预算",icon=Lucide.ChartLine) {s.go(Screen.BUDGET)}
             Entry("工具管理","MCP",Lucide.Box) {s.go(Screen.TOOLS)}
             Entry("长期记忆","Ombre",Lucide.Layers) {s.go(Screen.MEMORY)}
             Entry("网关连接",if (s.demo) "未连接" else "已配对",Lucide.Server) {s.go(Screen.CONNECT)}
             Heading("偏好设置")
             Entry("外观与字体","${s.size} sp",Lucide.ALargeSmall) {s.go(Screen.STYLE)}
-            Txt("CCR  0.3   ·   仅在前台同步对话",13,Muted,Modifier.padding(vertical=17.dp))
+            Txt("CCR  0.4   ·   仅在前台同步对话",13,Muted,Modifier.padding(vertical=17.dp))
         }
         Screen.STYLE -> Appearance(s)
+        Screen.BUDGET -> BudgetPage(s)
         Screen.TOOLS -> {
+            ToolControls(s)
             Heading("网关 MCP")
             Txt("工具由网关执行。这里显示最新一轮的调用记录。",14,Muted)
             if (s.demo) {
@@ -123,9 +126,10 @@ import androidx.compose.foundation.text.KeyboardOptions
             val state = s.data("memory")
             if (state.isEmpty()) Problem(s,"memory")
             else {
-                Entry("记忆写入",if(state.yes("paused")) "暂停中" else "已开启")
+                Entry("记忆写入",if(state.yes("paused")) "暂停中" else "允许")
                 Entry("正在写入",state.count("in_flight"))
             }
+            MemoryControls(s)
             Art(2,Modifier.size(155.dp))
         }
         else -> LifePreferences(s)

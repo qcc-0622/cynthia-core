@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from . import initiative, media
+from . import controls, initiative, media, tools
 from .integration import Services
 from .life import InvalidOutreach, SettingsChanged, SettingsUpdate, UnknownModel
 from .outreach import Adapters
@@ -219,7 +219,17 @@ def create_app(db_path: Path, bindings: dict[str, str], *, model: Model | None =
         app.add_exception_handler(error, on_error)
 
     @app.post("/v1/messages")
-    async def submit(message: Message, response: Response, device: str = Depends(binding)):
+    async def submit(request: Request, response: Response, device: str = Depends(binding)):
+        # Bound even chunked uploads before JSON parsing or image decoding.
+        raw = bytearray()
+        async for chunk in request.stream():
+            if len(raw) + len(chunk) > 384 * 1024:
+                raise HTTPException(413)
+            raw.extend(chunk)
+        try:
+            message = await asyncio.to_thread(Message.model_validate_json, raw)
+        except ValueError:
+            raise RequestValidationError([]) from None
         receipt, created = await app.state.runtime.submit(
             device, message.client_message_id, message.content, message.reply_to, message.attachment, message.replace
         )
@@ -290,6 +300,7 @@ def create_app(db_path: Path, bindings: dict[str, str], *, model: Model | None =
     @app.post("/v1/turns/{turn_id}/select")
     async def select(turn_id: str, body: SelectAnswer, _=Depends(binding)):
         runtime = app.state.runtime
+        runtime.last_recall = None
         result = await runtime.write(
             store.select_answer, turn_id, body.version, body.target_version,
             services.export_delay if services else None,
@@ -301,6 +312,7 @@ def create_app(db_path: Path, bindings: dict[str, str], *, model: Model | None =
     @app.delete("/v1/turns/{turn_id}")
     async def delete_turn(turn_id: str, version: int = Query(ge=1, le=MAX_SEQ), _=Depends(binding)):
         runtime = app.state.runtime
+        runtime.last_recall = None
         result = await runtime.write(store.delete_turn, turn_id, version)
         runtime.export_ready.set()
         runtime.notify()
@@ -333,9 +345,13 @@ def create_app(db_path: Path, bindings: dict[str, str], *, model: Model | None =
             return store.review_exports(before_seq, limit)
 
         @app.put("/v1/memory")
-        async def set_memory(setting: MemorySetting, _=Depends(binding)):
+        async def set_memory(setting: MemorySetting, device=Depends(binding)):
             runtime = app.state.runtime
+            if life_binding and device != life_binding:
+                raise HTTPException(403)
             result = await runtime.write(store.memory_status, setting.paused)
+            if setting.paused:
+                runtime.last_recall = None
             runtime.export_ready.set()
             return result
 
@@ -344,7 +360,9 @@ def create_app(db_path: Path, bindings: dict[str, str], *, model: Model | None =
             return store.activity(turn_id)
 
         @app.post("/v1/turns/{turn_id}/memory/skip")
-        async def skip_memory(turn_id: str, _=Depends(binding)):
+        async def skip_memory(turn_id: str, device=Depends(binding)):
+            if life_binding and device != life_binding:
+                raise HTTPException(403)
             # If already claimed, report the actual state with no promise of recall.
             changed = await app.state.runtime.write(store.skip_export, turn_id)
             activity = await asyncio.to_thread(store.activity, turn_id)
@@ -358,6 +376,50 @@ def create_app(db_path: Path, bindings: dict[str, str], *, model: Model | None =
 
         if owner_reads is not None:
             app.include_router(owner_reads, prefix="/v1", dependencies=[Depends(owner)])
+
+        @app.get("/v1/controls")
+        def preferences(_=Depends(owner)):
+            return controls.view(store, services)
+
+        @app.put("/v1/controls")
+        async def update_controls(body: controls.Update, _=Depends(owner)):
+            try:
+                return await app.state.runtime.write(controls.view, store, services, body)
+            except ValueError:
+                raise HTTPException(422) from None
+
+        @app.get("/v1/controls/cache")
+        def cache(_=Depends(owner)):
+            return controls.recent_cache(store)
+
+        @app.get("/v1/controls/tools")
+        async def catalog(_=Depends(owner)):
+            configured = services.tools if services else ()
+            allowed = await asyncio.to_thread(store.permitted_tools, configured)
+            online = []
+            if configured:
+                try:
+                    async with asyncio.timeout(3):
+                        online = await services.gateway.available_tools(configured)
+                except TimeoutError:
+                    pass
+            return {"tools": [dict(name=name, enabled=name in allowed, available=name in online,
+                                   risk=tools.risk(name)) for name in configured],
+                    "approval": bool(services and services.approval_binding==life_binding)}
+
+        @app.get("/v1/controls/recall")
+        async def recall(_=Depends(owner)):
+            runtime = app.state.runtime
+            item = runtime.last_recall
+            if item:
+                turn_id, attempt, text = item
+                turn = await asyncio.to_thread(store.turn, turn_id)
+                paused = (await asyncio.to_thread(store.memory_status))["paused"]
+                if (runtime.last_recall is item and not paused and not turn["memory_disabled"]
+                        and turn["state"] == "completed" and turn["attempt_id"] == attempt
+                        and turn["regeneration"] in (None, "completed")):
+                    return {"turn_id": turn_id, "text": text}
+            return {}
 
         @app.get("/v1/life/channels")
         def contact_channels(_=Depends(owner)):

@@ -8,7 +8,7 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 from uuid import uuid4
 
-from . import context, initiative, life, media, metrics, versions
+from . import context, controls, initiative, life, media, metrics, versions
 from .privacy import sensitive
 
 
@@ -133,6 +133,7 @@ class Store:
         self.path = Path(path)
         self.event_retention = event_retention
         self.life = life.Life(self)
+        self.services = None
 
     @contextmanager
     def _transaction(self, *, write=False):
@@ -151,7 +152,7 @@ class Store:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with closing(sqlite3.connect(self.path)) as db, db:
             version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version not in range(15):
+            if version not in range(16):
                 raise RuntimeError(f"Unsupported database version: {version}")
             if mode is not None and version:
                 stored = "mock" if version == 1 else db.execute(
@@ -207,6 +208,8 @@ class Store:
                 db.executescript(initiative.SCHEMA)
             if version < 14:
                 db.executescript(media.SCHEMA)
+            if version < 15:
+                db.executescript(controls.SCHEMA)
         with self._transaction(write=True) as db:
             db.execute("UPDATE followups SET state='skipped',reason='interrupted' WHERE state='claimed'")
             db.execute("UPDATE contact_reviews SET action='wait',reason='interrupted' WHERE action='reviewing'")
@@ -555,13 +558,19 @@ class Store:
         with self._transaction(write=True) as db:
             if not self._summary_allowed(db, job):
                 return False
+            model_ref, cost = controls.authorize(db, self.services, "summary", model_ref)
+            if not model_ref:
+                return False
             # Never repeat an auxiliary call whose billing status is unknown.
-            return db.execute(
+            reserved = db.execute(
                 """INSERT INTO usage(turn_id,attempt_id,model_ref,recall_state,purpose)
                    SELECT ?,?,?,'unavailable','summary' WHERE NOT EXISTS
                    (SELECT 1 FROM usage WHERE purpose='summary' AND state='pending')""",
                 (job["id"], attempt_id, model_ref),
             ).rowcount == 1
+            if reserved:
+                controls.hold(db, attempt_id, cost)
+            return reserved
 
     def save_summary(self, job, model_ref, through_seq, text):
         with self._transaction(write=True) as db:
@@ -593,9 +602,16 @@ class Store:
             disabled = db.execute("SELECT memory_disabled FROM turns WHERE id=?", (turn_id,)).fetchone()
             return "disabled" if disabled[0] else row[0]
 
+    def permitted_tools(self, names):
+        with self._transaction() as db:
+            disabled = controls.read(db)[1].disabled_tools
+            return [name for name in names if name not in disabled]
+
     def reserve_tool(self, job, call, *, used_memory, decision=None):
         """Authorize only the live generation and a settled tool_use step in its chain."""
         with self._transaction(write=True) as db:
+            if call.name in controls.read(db)[1].disabled_tools:
+                return False
             return bool(db.execute(
                 """INSERT INTO tool_calls(action_key,generation_id,attempt_id,name,state,decision)
                    SELECT ?,t.attempt_id,u.attempt_id,?,?,? FROM turns t

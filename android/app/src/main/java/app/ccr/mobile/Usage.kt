@@ -150,6 +150,7 @@ fun Obj.cash() = num("cost")?.let { "¥%.2f".format(Locale.US, it) } ?: "—"
             }
         }
     }
+    RecentCache(s)
     Heading("常用输入范围")
     var low by remember { mutableStateOf(s.low.toString()) }
     var high by remember { mutableStateOf(s.high.toString()) }

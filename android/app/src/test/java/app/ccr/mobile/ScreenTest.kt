@@ -144,6 +144,17 @@ class ScreenTest : ScreenFixture() {
             settle()
             assertEquals(page, s.page)
             capture(view, page.name)
+            when (page) {
+                Screen.BUDGET -> {
+                    getNode(view,"限制后台花费")
+                    getNode(view,"上游余额不足时暂停")
+                    getNode(view,"保存后台预算")
+                }
+                Screen.CACHE -> getNode(view,"最近回复的缓存")
+                Screen.TOOLS -> getNode(view,"聊天工具授权")
+                Screen.MEMORY -> getNode(view,"暂停记忆")
+                else -> Unit
+            }
         }
         s.go(Screen.CHAT)
         s.composing = "我的花开啦"

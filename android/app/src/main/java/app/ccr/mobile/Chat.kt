@@ -153,7 +153,9 @@ private val dayLabel = DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日  EEEE",
                     .then(if (!mine) Modifier.border(.75.dp, Accent.copy(alpha=.35f), shape) else Modifier)
                 Box(decorated.padding(horizontal=11.dp, vertical=5.dp)) {
                     Column(Modifier.combinedClickable(
-                        onClickLabel="消息操作", onClick={ s.actions(line) }, onLongClick={ s.actions(line) }
+                        onClickLabel=if(line.summary.isBlank()) "消息操作" else "切换摘要",
+                        onClick={ if(line.summary.isBlank()) s.actions(line) else toggle() },
+                        onLongClickLabel="消息操作", onLongClick={ s.actions(line) }
                     )) {
                         if (mine && line.replyTo.isNotEmpty()) {
                             val ref = s.lines.find { it.id == line.replyTo }

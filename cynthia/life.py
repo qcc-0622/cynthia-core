@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from . import affect, initiative, outreach
+from . import affect, controls, initiative, outreach
 from .outreach import Options
 from .mood import project, recognize
 from .privacy import sensitive
@@ -299,11 +299,16 @@ class Life:
                     continue
                 mood, _ = _project(db, row["at"], before=row["ordinal"])
                 attempt = uuid4().hex
+                model, cost = controls.authorize(db, self.store.services, "mood", row["model_ref"])
+                if not model:
+                    db.execute("UPDATE mood_jobs SET state='skipped' WHERE ordinal=?", (row["ordinal"],))
+                    continue
                 db.execute("""INSERT INTO usage(attempt_id,turn_id,model_ref,recall_state,purpose)
-                              VALUES (?,?,?,'empty','mood')""", (attempt, row["id"], row["model_ref"]))
+                              VALUES (?,?,?,'empty','mood')""", (attempt, row["id"], model))
+                controls.hold(db, attempt, cost)
                 db.execute("UPDATE mood_jobs SET state='running',attempt_id=? WHERE ordinal=?",
                            (attempt, row["ordinal"]))
-                return dict(row) | {"attempt_id": attempt, "before": mood.view() if mood else None}
+                return dict(row) | {"attempt_id": attempt, "model_ref": model, "before": mood.view() if mood else None}
 
     def finish_analysis(self, attempt, change):
         with self.store._transaction(write=True) as db:

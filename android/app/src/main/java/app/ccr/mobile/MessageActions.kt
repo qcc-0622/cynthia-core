@@ -70,7 +70,22 @@ private fun readBounded(input: java.io.InputStream, limit: Int): ByteArray {
                             while (maxOf(opts.outWidth,opts.outHeight)/opts.inSampleSize.coerceAtLeast(1) > 2048)
                                 opts.inSampleSize = opts.inSampleSize.coerceAtLeast(1)*2
                             opts.inJustDecodeBounds=false
-                            compressImage(requireNotNull(BitmapFactory.decodeByteArray(raw,0,raw.size,opts)))
+                            val bitmap = requireNotNull(BitmapFactory.decodeByteArray(raw,0,raw.size,opts))
+                            val orientation = runCatching {
+                                android.media.ExifInterface(raw.inputStream()).getAttributeInt(
+                                    android.media.ExifInterface.TAG_ORIENTATION,1)
+                            }.getOrDefault(1)
+                            val matrix = android.graphics.Matrix()
+                            when(orientation) {
+                                2 -> matrix.setScale(-1f,1f)
+                                3 -> matrix.setRotate(180f)
+                                4 -> matrix.setScale(1f,-1f)
+                                5 -> { matrix.setRotate(90f); matrix.postScale(-1f,1f) }
+                                6 -> matrix.setRotate(90f)
+                                7 -> { matrix.setRotate(-90f); matrix.postScale(-1f,1f) }
+                                8 -> matrix.setRotate(-90f)
+                            }
+                            compressImage(Bitmap.createBitmap(bitmap,0,0,bitmap.width,bitmap.height,matrix,true))
                         } else {
                             require(raw.decodeToString(throwOnInvalidSequence=true).isNotBlank() && !raw.contains(0))
                             name = resolver.query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)?.use {

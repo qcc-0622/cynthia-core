@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from . import controls
 from .integration import _block, _request
 from .privacy import sensitive
 
@@ -80,11 +81,15 @@ def reserve_draft(life, job, channel):
         if not contact or any(sensitive(t) for t in contact):
             return None
         attempt = uuid4().hex
+        model, cost = controls.authorize(db, life.store.services, "draft", job.options.draft_model)
+        if not model:
+            return None
         db.execute("""INSERT INTO usage(attempt_id,turn_id,model_ref,recall_state,purpose)
-                      VALUES (?,?,?,'empty','draft')""", (attempt, job.turn_id, job.options.draft_model))
+                      VALUES (?,?,?,'empty','draft')""", (attempt, job.turn_id, model))
+        controls.hold(db, attempt, cost)
         db.execute("INSERT INTO contact_drafts(check_id,attempt_id,expires) VALUES (?,?,?)",
                    (job.check_id, attempt, now + 86400))
-        return attempt, contact["prompt"][-800:], contact["answer"][-800:]
+        return attempt, model, contact["prompt"][-800:], contact["answer"][-800:]
 
 
 async def compose(life, runtime, job, channel, signals):
@@ -94,7 +99,7 @@ async def compose(life, runtime, job, channel, signals):
     context = await runtime.write(reserve_draft, life, job, channel)
     if not context:
         return None
-    attempt, prompt, answer = context
+    attempt, model, prompt, answer = context
     data = {"channel": channel, "time": datetime.fromtimestamp(job.at, TZ).isoformat(timespec="minutes"),
             "minutes_since": job.minutes_since, "mood": job.label, "worry": job.worry,
             "signals": signals}
@@ -104,7 +109,7 @@ async def compose(life, runtime, job, channel, signals):
                  "围绕上次聊到的具体话题，问一个对方容易接下去的轻松问题。")
     task = (f"上次聊天已经过去 {job.minutes_since} 分钟。现在想主动找对方聊两句。"
             f"{direction}只写这一条新的聊天消息，不重复上次的答复。")
-    req = _request(attempt, attempt, "draft", job.options.draft_model,
+    req = _request(attempt, attempt, "draft", model,
                    [runtime.services.persona, instructions],
                    [{"role": "user", "content": [_block(prompt)]},
                     {"role": "assistant", "content": [_block(answer)]},

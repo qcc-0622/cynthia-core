@@ -14,7 +14,7 @@ enum class Screen(val label: String) {
     CHAT("Cynthia"), TODAY("生活"), JOURNAL("生活"), LOG("生活"), PLANS("生活"),
     SETTINGS("设置"), DIARY("日记"), CACHE("缓存监控"), MOOD("心情详情"),
     CONTACT("主动联系记录"), CHANNELS("联系渠道"), WAKE("主动与唤醒"), MODELS("模型设置"),
-    STYLE("外观与字体"), TOOLS("工具管理"), MEMORY("长期记忆"), CONNECT("网关连接")
+    BUDGET("后台预算"), STYLE("外观与字体"), TOOLS("工具管理"), MEMORY("长期记忆"), CONNECT("网关连接")
 }
 val lifeTabs = listOf(Screen.TODAY, Screen.JOURNAL, Screen.LOG, Screen.PLANS)
 enum class Sheet { MOOD, USAGE, REPLIES, ACTIONS, SEARCH }
@@ -108,6 +108,7 @@ class CompanionState(app: Application) : AndroidViewModel(app) {
     val latest get() = lines.receipt(data("usage/latest").obj("latest"))
     val settings get() = data("life/settings").obj("settings")
     val outreach get() = settings.obj("outreach")
+    var controlling by mutableStateOf(false)
     var saving by mutableStateOf(false)
     private var tasks = SupervisorJob(viewModelScope.coroutineContext.job)
     private val scope get() = CoroutineScope(tasks + Dispatchers.Main.immediate)
@@ -166,6 +167,7 @@ class CompanionState(app: Application) : AndroidViewModel(app) {
         reading = false
         demoFiles.clear()
         loadingOlder = false
+        controlling = false
         saving = false
         sending = false
         go(Screen.CHAT)
@@ -230,20 +232,60 @@ class CompanionState(app: Application) : AndroidViewModel(app) {
 
     fun loadUsage() { load("usage/latest", "?low=$low&high=$high") }
     fun loadPage() {
+        if (page == Screen.MEMORY && !demo) content.remove("controls/recall")
         val paths = when (page) {
             Screen.TODAY -> listOf("diary", "life/mood", "life/checks", "life/initiative")
             Screen.JOURNAL -> listOf("diary")
             Screen.DIARY -> listOf(article)
             Screen.LOG -> listOf("life/checks")
             Screen.PLANS, Screen.CONTACT -> listOf("life/initiative", "life/checks")
-            Screen.CACHE, Screen.SETTINGS -> listOf("usage/daily")
+            Screen.CACHE -> listOf("usage/daily","controls/cache")
+            Screen.SETTINGS -> listOf("usage/daily")
+            Screen.BUDGET -> listOf("controls")
             Screen.MOOD, Screen.WAKE, Screen.CHANNELS, Screen.MODELS ->
                 listOf("life/mood", "life/models", "life/channels", "life/settings")
-            Screen.MEMORY -> listOf("memory")
-            Screen.TOOLS -> lines.lastOrNull { !it.mine }?.let { listOf("turns/${it.turn}/activity") }.orEmpty()
+            Screen.MEMORY -> listOf("memory","memory/review","controls/recall") + latestActivity()
+            Screen.TOOLS -> listOf("controls","controls/tools") + latestActivity()
             else -> emptyList()
         }
         paths.forEach { load(it) }
+    }
+
+    fun latestActivity() = lines.lastOrNull { !it.mine }?.let { listOf("turns/${it.turn}/activity") }.orEmpty()
+
+    fun control(path: String, body: Obj, done: () -> Unit = {}) {
+        if (controlling) return
+        val gate = api
+        if (gate==null) {
+            if (path=="controls") {
+                val old=data(path)
+                content[path]=old.with("settings",body.obj("settings")).with("revision",JsonPrimitive(old.long("revision")+1))
+            } else if(path=="memory") content[path]=data(path).with("paused",body.getValue("paused"))
+            done()
+            tell("已更新本次演示")
+            return
+        }
+        controlling=true
+        scope.launch {
+            try {
+                val post = path.endsWith("/approval") || path.endsWith("/skip")
+                val reply=gate.call(path,if(post) "POST" else "PUT",body)
+                ensureActive()
+                if (!post) {
+                    requestIds[path] = requestIds.getOrDefault(path,0)+1
+                    fetching[path]=false
+                    content[path]=reply
+                }
+                if (path=="memory" && body.yes("paused")) content.remove("controls/recall")
+                done()
+                loadPage()
+                tell(if(path.endsWith("/skip") && !reply.yes("withdrawn")) "已开始投递，无法撤回" else "网关已确认")
+            } catch(e:Exception) {
+                ensureActive()
+                tell(e.readable())
+                loadPage()
+            } finally { if(isActive) controlling=false }
+        }
     }
 
     fun change(newSettings: Obj) {
@@ -516,6 +558,7 @@ class CompanionState(app: Application) : AndroidViewModel(app) {
     }
 
     private fun refreshCompanion() {
+        if (page in listOf(Screen.MEMORY,Screen.CACHE,Screen.TOOLS)) loadPage()
         loadUsage()
         load("life/mood")
         moodPoll?.cancel()
@@ -569,7 +612,10 @@ class CompanionState(app: Application) : AndroidViewModel(app) {
                             if (event.kind == "message.updated") refreshCompanion()
                         }
                         "message.deleted" -> {
-                            lines = lines.filterNot { it.id == d.str("id") }
+                            val deleted = d.str("id")
+                            if (quote?.id == deleted) quote=null
+                            if (selected?.id == deleted) { selected=null; if(sheet==Sheet.ACTIONS) sheet=null }
+                            lines = lines.filterNot { it.id == deleted }
                             invalidateInitiative()
                             refreshCompanion()
                         }

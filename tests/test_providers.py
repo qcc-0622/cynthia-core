@@ -85,6 +85,22 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(client.aclose)
         return StreamProvider(client, protocol=protocol, upstream="local", model=MODEL, price=Price(RATES, "CNY"))
 
+    async def test_public_summary_only_on_committed_message(self):
+        wire = "".join(events("openai", text=ANSWER))
+        self.wires = [wire.replace('"content":', '"reasoning_content":"PRIVATE", "reasoning_summary":"公开概要", "content":')]
+        with TemporaryDirectory() as root:
+            lab = ToolLab(root)
+            app = create_gateway(lab.ledger, token=TOKEN, infer=self.provider("openai"), models={"chat":["demo"]})
+            async with lab.run(internal=app, token=TOKEN, delay=None) as client:
+                await lab.wait(await lab.send("帮我想想"))
+                snapshot = (await client.get("/v1/messages")).json()
+                self.assertEqual(snapshot["messages"][-1]["thinking_summary"], "公开概要")
+                self.assertEqual(snapshot["messages"][-1]["content"], ANSWER)
+                self.assertNotIn("PRIVATE", str(snapshot))
+                replay = await client.get("/v1/events?after=0&follow=false")
+                self.assertIn("公开概要",replay.text)
+                self.assertNotIn("PRIVATE",replay.text)
+
     async def test_mood_refs_dispatch_to_distinct_providers_or_share_chat(self):
         from .mood_lab import CARE
         with TemporaryDirectory() as root:
