@@ -2,7 +2,7 @@
 
 [返回设计索引](../README.md) · [服务接口](04-integrations.md) · [验收用例](07-roadmap.md)
 
-**Android 0.8.2 · 服务端 0.8.0**。下文的 `/v1` 路径相对 Core 根地址。网关内嵌模式加前缀 `/api/companion`，例如 `GET /api/companion/v1/usage/latest`。Lune 的渠道 ID 保持 `cynthia`，旧配置键和包名继续兼容。
+**0.9** 的资料、引用、工具、提问卡片与转写见[增量协议](api/companion-v1-0.9.md)。以下保留 0.8 基础协议。下文的 `/v1` 路径相对 Core 根地址。网关内嵌模式加前缀 `/api/companion`，例如 `GET /api/companion/v1/usage/latest`。Lune 的渠道 ID 保持 `cynthia`，旧配置键和包名继续兼容。
 
 本页同时收录设计目标、分阶段协议和迁移记录。早期的目标表结构与请求样例不等同于当前可用接口。改动前核对 [API 路由与权限](../cynthia/api.py)、[网关挂载](../gateway_lab/embedded.py)、[Android 请求](../android/app/src/main/java/app/ccr/mobile/Gateway.kt)及[验收范围](07-roadmap.md)。示例 ID 和金额均为虚构值。
 

@@ -2,7 +2,7 @@
 
 Lune 是一个个人使用的原生 Android 聊天客户端。Cynthia Core 在服务端维护一条连续的私人对话，可以嵌入 Cynthia Gateway。比如，早上在手机里说“下午去面试”，下午从另一个绑定的私聊入口发“结束啦”，同一个角色可以接着早上的话聊。回到手机，两边的消息都在这条对话里。
 
-**Android 0.9.0** · **服务端 0.8.0** · [总架构图](docs/02-architecture.md#当前架构) · [多 Agent 协作](docs/08-collaboration.md) · [安卓使用与构建](android/README.md) · [服务端演练](deploy/systemd/README.md) · [验收记录](docs/07-roadmap.md)
+**Android 0.9.0** · **服务端 0.9.0** · [总架构图](docs/02-architecture.md#当前架构) · [多 Agent 协作](docs/08-collaboration.md) · [安卓使用与构建](android/README.md) · [服务端演练](deploy/systemd/README.md) · [验收记录](docs/07-roadmap.md)
 
 ![聊天、生活、设置之间滑动的实心胶囊](docs/preview/tabs.gif)
 
@@ -19,6 +19,13 @@ Lune 是一个个人使用的原生 Android 聊天客户端。Cynthia Core 在�
 | 验证手机与后端协议 | 在根目录运行 `python -B android/check_loopback.py`，需要 Android 构建环境和 Python 测试依赖 |
 | 接入隔离网关 | 先读[网关联调](docs/experiments/ccr.md)和[设备协议](docs/03-data-api.md)，再看[连接操作](android/README.md#聊天和设置) |
 | 准备部署、备份和回退 | [原生进程与 systemd](deploy/systemd/README.md) · [Docker 隔离演练](deploy/README.md) |
+
+## 0.9 集成版
+
+- 离线试用时，进入「设置 → 模拟提问卡片」，试选一个选项、输入自己的回答，或跳过。聊天气泡下可展开工具记录。
+- 连接 0.9 服务后，双方名字与头像可以同步，选中文字可引用到具体片段。旧服务继续使用整条引用。详见[手机操作](android/README.md)与[增量协议](docs/api/companion-v1-0.9.md)。
+- 网关语音转写需要另行配置，默认关闭。听写文本只进入草稿，语音通话仍使用系统识别。参考[转写配置](deploy/systemd/README.md#可选的网关转写)。
+- 数据库升级到 v22，只能向前迁移。升级前先验证成对备份和恢复。旧客户端无法操作提问卡片，混用时可在工具管理中关闭 `core.ask_user`。
 
 ## 安卓前端
 

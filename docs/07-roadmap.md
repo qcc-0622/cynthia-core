@@ -2,7 +2,7 @@
 
 [返回设计索引](../README.md) · [部署边界](06-operations.md)
 
-**当前基线**　Android 0.8.2，服务端 0.8.0。[架构图](02-architecture.md) · [多 Agent 协作](08-collaboration.md) · [当前交接](../.agent/HANDOFF.md)
+**当前基线**　Android 0.9.0，服务端 0.9.0。[架构图](02-architecture.md) · [多 Agent 协作](08-collaboration.md) · [当前交接](../.agent/HANDOFF.md)
 
 下表沿用最初的阶段编号，实际进度以各项验收和下方按日期记录的结果为准。历史名称 CCR 指现在的 Lune。文档、模拟通过、隔离集成通过和正式启用分开记录。未连接生产服务。
 
@@ -276,3 +276,17 @@ Core v7 完整测试连续两次各 118 项通过，格式检查 2 项通过。�
 - 以 Android 0.8.2、服务端 0.8.0 对齐[当前架构](02-architecture.md)、消息时序、设备职责和部署边界。核对内嵌启动器的记忆召回与投递配置，保留历史验收记录。
 - [协作流程](08-collaboration.md)列出基线、写入范围、跨端契约和集成验证。任务登记在[当前交接](../.agent/HANDOFF.md)，以分派时的版本为准。
 - 文档更新。两张 Mermaid 图在本地渲染，相对链接及页内锚点已检查。运行 `python -B -m unittest discover -v`，221 项通过。本次未更改应用代码或运行配置，未重新构建 APK，未连接正式环境。
+
+
+## 0.9 集成验收
+
+以 Android `384c864` 和服务端 `b39ad24` 为起点，`4caabd4` 保存组合结果。服务端改动在 `af02093`，Android 在 `974c239`。所有测试使用合成数据，未推送、部署或操作真实个人数据。
+
+- 服务端新增 v22 转写元数据表。模拟腾讯云和豆包的请求响应，检查权限、并发、超时、格式、失败留账、日用量与主对话分账。另用 FFmpeg 生成各一秒的静音 Ogg Opus 和 M4A，文件头检查均为 1000 ms，截断后均拒绝。
+- 使用 `python -B -m tests.check_embedded ../cynthia-gataway` 复制网关 Python 源文件到临时目录，禁止外部访问。日记、用量、转写分账、旧客户端兼容与模拟跨渠道会话通过。
+- 使用 `python -B android/check_loopback.py` 在临时 Core 上运行手机网络层测试。改名与跨设备同步、WAV 模拟转写、UTF-16 片段引用与原有消息操作通过。
+- 修复日记页输入框的 Material 3 二进制不兼容。展开动效同时验证回复和下一条消息的相对距离、思考摘要与心声无重叠以及收起后恢复，允许列表贴底时上方内容上移。
+- 仍需真机验证系统权限、选择菜单、背景模糊、录音和网络切换。相同文字多次出现时，选区使用第一处相同可见片段。未测试付费供应商或正式签名。
+- 在仓库根目录运行 `python -B -m unittest discover -v`，260 项通过，包含从 v17 到 v22 的迁移及重复启动检查。
+- Android 使用 JDK 17、SDK 37 和 Build Tools 36.0.0。在 android 目录运行 `./gradlew :app:assembleDebug :app:testDebugUnitTest`，21 项常规测试通过。只有 LoopbackTest 需要临时服务，在上文的回环命令中单独通过。离线卡片测试覆盖点击选项、展开工具和跳过，Robolectric 截图在 `app/build/reports/screens/ASK.png` 与 `JOURNAL.png`。
+- `./gradlew :app:assemblePreview` 通过。使用 Build Tools 36.0.0 的 apksigner 和 aapt 验证预览包为 app.ccr.mobile 0.9.0（版本号 11），证书 SHA-256 与权限声明和工作区 0.8.2 预览包相同。
