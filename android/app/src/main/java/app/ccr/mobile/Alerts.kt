@@ -96,6 +96,7 @@ class AlertJob : JobService() {
     val ctx = LocalContext.current
     val gate = s.api
     if (gate == null) {
+        Entry("模拟提问卡片","仅本机") { s.demoQuestion() }
         Entry("模拟主动来信","仅本机") {
             if (s.busy) s.tell("等这轮回复结束再试")
             else {

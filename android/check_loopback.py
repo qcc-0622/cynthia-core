@@ -10,6 +10,7 @@ sys.path.insert(0, str(HERE.parent))
 from cynthia.api import create_app
 from cynthia.delivery import publish
 from cynthia.runtime import mock_model
+from cynthia.voice import Recognizer
 from tests.test_live import local_server
 
 
@@ -23,10 +24,16 @@ async def example_model(messages):
         yield piece
 
 
+async def fake_asr(raw, kind):
+    assert raw.startswith(b"RIFF") and kind == "audio/wav"
+    return "只存草稿", None
+
+
 async def main():
     with tempfile.TemporaryDirectory() as tmp:
         app = create_app(Path(tmp) / "mock.sqlite3",
-                         {"demo-phone": "phone", "demo-other": "other"}, life_binding="phone", model=example_model)
+                         {"demo-phone": "phone", "demo-other": "other"}, life_binding="phone", model=example_model,
+                         asr=Recognizer("mock","fixture",("audio/wav",),0,fake_asr))
         async with local_server(app) as server:
             runtime = app.state.runtime
 

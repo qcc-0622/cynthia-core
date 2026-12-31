@@ -81,11 +81,12 @@ import androidx.compose.foundation.text.KeyboardOptions
                 Row(Modifier.padding(vertical=14.dp),verticalAlignment=Alignment.CenterVertically) {
                     Art(0,Modifier.size(71.dp))
                     Column(Modifier.padding(start=16.dp)) {
-                        Txt("Cynthia",24,strong=true)
+                        Txt(s.assistantName,24,strong=true,lines=1)
                         Txt(s.mood.str("label","心情详情")+"  ›",15,Muted)
                     }
                 }
             }
+            if (s.features.yes("profile")) ProfileEditor(s)
             Heading("对话与生活")
             Entry("模型设置",icon=Lucide.Settings) { s.go(Screen.MODELS) }
             Entry("心情设置",icon=Lucide.Heart) { s.go(Screen.MOOD) }

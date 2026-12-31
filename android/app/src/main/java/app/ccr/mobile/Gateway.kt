@@ -53,7 +53,8 @@ fun Throwable.readable() = when (this) {
 data class Line(
     val id: String, val turn: String, val seq: Long, val mine: Boolean, val body: String,
     val version: Long, val summary: String = "", val time: String = "",
-    val replyTo: String = "", val attachment: Obj = empty, val source: String = ""
+    val replyTo: String = "", val attachment: Obj = empty, val source: String = "",
+    val quote: Obj = empty, val ask: Obj = empty, val tools: List<Obj> = emptyList()
 ) {
     val proactive get() = !mine && (source == "initiative:cynthia" || source == "initiative:telegram" ||
         source == "initiative:qq" || source == "initiative:wechat")
@@ -66,7 +67,8 @@ fun Line.day(zone: ZoneId): LocalDate? {
 
 fun Obj.line() = Line(
     str("id"), str("turn_id"), long("seq"), str("role") == "user", str("content"),
-    long("version"), str("thinking_summary"), str("created_at"), str("reply_to"), obj("attachment"), str("source")
+    long("version"), str("thinking_summary"), str("created_at"), str("reply_to"), obj("attachment"), str("source"),
+    obj("quote"), obj("ask"), rows("tools")
 )
 fun List<Line>.receipt(usage: Obj): Obj? {
     val answer = lastOrNull { !it.mine && !it.proactive } ?: return null
@@ -119,7 +121,7 @@ class Gateway(val address: String, private val token: String, transport: OkHttpC
     private val base = baseUrl(address)
     private val client = transport.newBuilder()
         .followRedirects(false).followSslRedirects(false)
-        .connectTimeout(10, TimeUnit.SECONDS).readTimeout(25, TimeUnit.SECONDS)
+        .connectTimeout(10, TimeUnit.SECONDS).readTimeout(35, TimeUnit.SECONDS)
         .retryOnConnectionFailure(false).build()
 
     init { require(token.isNotEmpty() && token.all { it.code in 33..126 }) }
@@ -134,8 +136,26 @@ class Gateway(val address: String, private val token: String, transport: OkHttpC
     }
 
     suspend fun call(path: String, method: String = "GET", body: Obj? = null): Obj =
+        execute(request(path, method, body)) { it.string().parse() }
+
+    suspend fun bootstrap(): Obj = try { call("bootstrap") }
+        catch (e: Status) { if (e.code == 404) empty else throw e }
+
+    suspend fun avatar(role: String, version: Long): ByteArray {
+        require(role == "assistant" || role == "user")
+        return execute(request("profile/$role/avatar?v=$version")) {
+            readBounded(it.byteStream(), 1048576)
+        }
+    }
+
+    suspend fun upload(path: String, method: String, mime: String, bytes: ByteArray): Obj {
+        val req = request(path).newBuilder().method(method, bytes.toRequestBody(mime.toMediaType())).build()
+        return execute(req) { it.string().parse() }
+    }
+
+    private suspend fun <T> execute(req: Request, decode: (ResponseBody) -> T): T =
         suspendCancellableCoroutine { result ->
-            val task = client.newCall(request(path, method, body))
+            val task = client.newCall(req)
             task.timeout().timeout(35, TimeUnit.SECONDS)
             result.invokeOnCancellation { task.cancel() }
             task.enqueue(object : Callback {
@@ -144,7 +164,7 @@ class Gateway(val address: String, private val token: String, transport: OkHttpC
                     result.resumeWith(runCatching {
                         response.use {
                             if (!it.isSuccessful) throw Status(it.code)
-                            it.body.string().parse()
+                            decode(it.body)
                         }
                     })
                 }

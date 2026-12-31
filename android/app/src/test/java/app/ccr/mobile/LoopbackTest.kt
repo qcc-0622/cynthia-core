@@ -24,6 +24,19 @@ class LoopbackTest {
         val other = Gateway("https://test.invalid", "demo-other", local)
         runBlocking {
             withTimeout(15000) {
+                val boot = phone.bootstrap()
+                assertTrue(boot.obj("features").yes("quote_v2"))
+                assertTrue(boot.obj("features").yes("transcribe"))
+                val wav = wavHeader(ByteArray(32000),32000)
+                val result = phone.upload("transcribe","POST","audio/wav",wav)
+                assertEquals("只存草稿", result.str("text"))
+                assertEquals(1000L,result.long("duration_ms"))
+                val profile = phone.call("profile","PUT",buildJsonObject {
+                    put("revision",boot.obj("profile").long("revision"))
+                    put("assistant",empty.text("name","月"))
+                })
+                assertEquals("月", profile.obj("assistant").str("name"))
+                assertEquals(profile,other.messages().obj("profile"))
                 val letter = phone.messages().rows("messages").single().line()
                 assertTrue(letter.proactive)
                 assertEquals(letter,other.messages().rows("messages").single().line())
@@ -139,9 +152,11 @@ class LoopbackTest {
                 val upload = phone.post("attachment","文件测试",buildJsonObject {
                     put("attachment",file)
                     put("reply_to",restored.id)
+                    put("quote",requireNotNull(restored.quoteRef(null,"面试")).payload())
                 })
                 val shared = other.messages().rows("messages").last { it.str("id")==upload.str("message_id") }.line()
                 assertEquals(restored.id,shared.replyTo)
+                assertEquals("面试",shared.quote.str("text"))
                 assertEquals("test.txt",shared.attachment.str("name"))
                 assertFalse(shared.attachment.containsKey("data"))
                 assertEquals("SGVsbG8=",other.call("turns/${shared.turn}/attachment").str("data"))

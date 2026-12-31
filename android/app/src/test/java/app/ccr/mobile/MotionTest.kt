@@ -106,9 +106,17 @@ class MotionTest : ScreenFixture() {
         val end = nextTop()
         assertTrue("Expected in-between layouts: $points",points.any { it > start && it < end })
         assertTrue("No overshoot: $points",points.zipWithNext().all { (a,b) -> b >= a-1f })
+        // A bottom-anchored thread makes room by moving earlier rows up.
+        val anchorBefore = getNode(view,"白色洋桔梗").boundsInRoot
         motion("展开思考摘要",31)
         val both = nextTop()
-        assertTrue(both > end)
+        val summaryOpen = getNode(view,"她上次说过").boundsInRoot
+        val heartOpen = getNode(view,"替她挑一束").boundsInRoot
+        assertTrue(summaryOpen.height > 0 && summaryOpen.bottom <= heartOpen.top)
+        assertTrue(heartOpen.height > 0 && heartOpen.bottom <= both)
+        val anchorAfter = getNode(view,"白色洋桔梗").boundsInRoot
+        assertTrue(anchorAfter.bottom <= summaryOpen.top)
+        assertTrue(both - anchorAfter.bottom > end - anchorBefore.bottom)
         motion("收起思考摘要")
         assertEquals(end,nextTop(),1f)
         motion("收起手写思考")

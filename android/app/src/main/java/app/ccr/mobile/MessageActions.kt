@@ -34,7 +34,7 @@ private fun compressImage(source: Bitmap): ByteArray {
     error("图片过大")
 }
 
-private fun readBounded(input: java.io.InputStream, limit: Int): ByteArray {
+internal fun readBounded(input: java.io.InputStream, limit: Int): ByteArray {
     val buffer = ByteArray(8192)
     val out = ByteArrayOutputStream()
     while (true) {
@@ -143,7 +143,7 @@ private fun readBounded(input: java.io.InputStream, limit: Int): ByteArray {
     var confirm by remember { mutableStateOf("") }
     val current = s.lines.lastOrNull { it.turn == line.turn }
     val latest = s.lines.lastOrNull { it.mine } == line && current == s.lines.lastOrNull()
-    Txt(if (line.mine) "我的消息" else "Cynthia",18,strong=true)
+    Txt(if (line.mine) s.userName else s.assistantName,18,strong=true)
     SelectionContainer { Txt(line.present(s.thoughtTag).preview,16,modifier=Modifier.padding(vertical=14.dp)) }
     if (line.attachment.str("mime") == "image/jpeg") {
         PhotoThumbnail(s,line,inSheet=true)
@@ -217,7 +217,7 @@ private fun readBounded(input: java.io.InputStream, limit: Int): ByteArray {
     }
     if(status.isNotEmpty()) Txt(status,14,Muted)
     matches.forEach { msg ->
-        Entry(if (msg.mine) "我" else "Cynthia",hint=msg.present(s.thoughtTag).preview) {
+        Entry(if (msg.mine) s.userName else s.assistantName,hint=msg.present(s.thoughtTag).preview) {
             s.quote=msg
             s.replacement=null
             s.sheet=null

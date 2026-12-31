@@ -249,6 +249,22 @@ class ScreenTest : ScreenFixture() {
         capture(view,"PAINTING")
         getNode(view,"主动来信")
         s.painting = false
+        s.demoQuestion()
+        settle(700)
+        getNode(view,"周末想去哪儿")
+        press(view,"工具记录")
+        getNode(view,"提问 · 已完成")
+        capture(view,"ASK")
+        press(view,"B. 山里")
+        settle(800)
+        assertTrue(s.openAsk.isEmpty())
+        assertEquals(1L,s.lines.last { it.ask.isNotEmpty() }.ask.long("choice"))
+        assertEquals("B. 山里", s.lines.last { it.mine }.body)
+        s.demoQuestion()
+        settle(700)
+        press(view,"跳过这个问题")
+        assertTrue(s.openAsk.isEmpty())
+        assertEquals("dismissed",s.lines.last().ask.str("state"))
         controller.pause().stop().destroy()
     }
 }

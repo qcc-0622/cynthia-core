@@ -142,11 +142,12 @@ fun Obj.cash() = num("cost")?.let { "¥%.2f".format(Locale.US, it) } ?: "—"
                 InfoLine(m.str("model"),"${m.count("messages")} 条   ${m.cash()}")
             }
         }
-        val tasks = listOf("摘要" to "summary","心情" to "mood","主动决策" to "outreach","草稿" to "draft")
+        val tasks = listOf("摘要" to "summary","心情" to "mood","主动决策" to "outreach","草稿" to "draft","语音转写" to "asr")
         if (tasks.any { stats.containsKey(it.second+"_usage") }) {
             Heading("今日后台费用")
             tasks.forEach { (label, k) ->
                 val sub = stats.obj(k+"_usage")
+                if (sub.isEmpty()) return@forEach
                 InfoLine(label, sub.obj("today").cash())
             }
         }

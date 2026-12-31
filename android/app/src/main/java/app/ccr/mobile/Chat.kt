@@ -69,7 +69,10 @@ import java.util.Locale
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Art(0, Modifier.size(s.avatars.dp))
                         val visible = remember(draft,s.thoughtTag) { draft.orEmpty().livePreview(s.thoughtTag) }
-                        SelectionContainer { Txt(visible, s.size, Muted, Modifier.padding(horizontal=12.dp).chip(s.painting)) }
+                        Column(Modifier.padding(horizontal=12.dp).chip(s.painting)) {
+                            ToolRows(s.liveTools,live=true)
+                            SelectionContainer { Txt(visible, s.size, Muted) }
+                        }
                     }
                 }
             }
@@ -255,7 +258,10 @@ private val dayLabel = DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日  EEEE",
                             }
                         }
                     ).padding(horizontal=11.dp,vertical=5.dp)) {
-                    if (mine && line.replyTo.isNotEmpty()) {
+                    if (line.quote.isNotEmpty()) {
+                        val deleted = if (line.quote.yes("source_deleted")) "原消息已删除 · " else ""
+                        Txt("↳  " + deleted + line.quote.str("text"),13,Muted,lines=3)
+                    } else if (mine && line.replyTo.isNotEmpty()) {
                         val ref = s.lines.find { it.id == line.replyTo }
                         Txt("↳  " + (ref?.present(s.thoughtTag)?.preview ?: "引用的消息未载入或已删除"),13,Muted,lines=2)
                     }
@@ -274,6 +280,10 @@ private val dayLabel = DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日  EEEE",
                 if (hasSummary) InlineNote(NoteKind.Summary,open,listOf(line.summary),solid=s.painting,toggle=toggle)
                 if (hasHeart) InlineNote(NoteKind.Heart,heartOpen,text.notes,text.unfinished,s.painting,flipHeart)
             }
+            if (!mine) {
+                ToolRows(line.tools)
+                Question(s,line.ask)
+            }
             if (actions && !mine) ReplyActions(s, line, text.preview)
         }
         if (mine) {
@@ -287,6 +297,10 @@ private val dayLabel = DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日  EEEE",
     val focus = LocalFocusManager.current
     val controller = LocalSoftwareKeyboardController.current
     val dictate = rememberDictation(s)
+    val gate = s.api
+    val cloud = s.features.yes("transcribe") && "audio/wav" in s.data("bootstrap").obj("transcribe").strings("formats")
+    var recording by remember(gate) { mutableStateOf(false) }
+    if (recording && gate != null) DictationDialog(s,gate,{ recording=false },dictate)
     var active by remember { mutableStateOf(false) }
     // Collapse to the pill once a message is on its way, and whenever the
     // keyboard closes on an empty field. The + menu keeps it collapsed.
@@ -305,7 +319,7 @@ private val dayLabel = DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日  EEEE",
         }
     }
     val buttons: @Composable () -> Unit = {
-        Glyph(Lucide.Mic, "语音输入") { clear(); dictate() }
+        Glyph(Lucide.Mic, "语音输入") { clear(); if (cloud) recording=true else dictate() }
         val hasText = s.composing.isNotBlank() || s.upload != null
         val busy = s.busy
         Box(Modifier.padding(end=5.dp).size(37.dp).clip(CircleShape).background(Accent)
@@ -331,7 +345,7 @@ private val dayLabel = DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日  EEEE",
                     textStyle=LocalTextStyle.current.copy(fontSize=s.size.sp, lineHeight=(s.size * 1.45f).sp),
                     decorationBox={ field ->
                         Box {
-                            if (s.composing.isEmpty()) Txt("写点什么…", s.size, Muted, lines=1)
+                            if (s.composing.isEmpty()) Txt(if (s.openAsk.isNotEmpty() && s.replacement == null) "也可以直接回答…" else "写点什么…", s.size, Muted, lines=1)
                             field()
                         }
                     })

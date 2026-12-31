@@ -166,7 +166,7 @@ fun Line.spoken(tag: ThoughtTag?) = if (mine || proactive) "" else present(tag).
     }
     Column(Modifier.fillMaxWidth().padding(vertical=16.dp),horizontalAlignment=Alignment.CenterHorizontally) {
         Art(0, Modifier.size(94.dp))
-        Txt("Cynthia",21,modifier=Modifier.padding(top=12.dp))
+        Txt(s.assistantName,21,modifier=Modifier.padding(top=12.dp))
         Txt(status,15,Accent,Modifier.padding(vertical=12.dp))
         if (words.isNotEmpty()) Txt(words,15,Muted,lines=3)
         if (answer.isNotEmpty()) Txt(answer,17,modifier=Modifier.padding(vertical=10.dp),lines=6)

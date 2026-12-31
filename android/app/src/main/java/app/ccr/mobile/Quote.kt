@@ -8,6 +8,7 @@ import androidx.compose.foundation.text.contextmenu.modifier.appendTextContextMe
 import androidx.compose.foundation.text.contextmenu.modifier.filterTextContextMenuComponents
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.*
+import kotlinx.serialization.json.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.Clipboard
@@ -54,6 +55,13 @@ fun Line.quoteRef(tag: ThoughtTag?, selected: String): QuoteRef? {
     val start = map?.get(at) ?: at
     val end = (map?.get(last) ?: last) + 1
     return QuoteRef(id, start, end, selected)
+}
+
+fun QuoteRef.payload(): Obj = buildJsonObject {
+    put("source_message_id", messageId)
+    put("text", text)
+    put("start", start)
+    put("end", end)
 }
 
 private object QuoteKey

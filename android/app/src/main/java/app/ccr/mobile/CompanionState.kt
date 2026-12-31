@@ -94,12 +94,78 @@ class CompanionState(app: Application) : AndroidViewModel(app) {
     var quote: Line?
         get() = quoted
         set(value) { quoted = value; quotePart = null }
-    /** A selected span of [quote], kept on the client until the server stores sentence quotes. */
+    val profile get() = data("profile")
+    val assistantName get() = profile.obj("assistant").str("name", "Cynthia")
+    val userName get() = profile.obj("user").str("name", "我")
+    val features get() = data("bootstrap").obj("features")
+    var openAsk by mutableStateOf(empty)
+        private set
+    var liveTools by mutableStateOf(listOf<Obj>())
+        private set
+
+    fun choose(card: Obj, index: Int) {
+        if (!canAct || reading || openAsk.str("ask_id") != card.str("ask_id")) return
+        if (composing.isNotBlank() || upload != null || quote != null || replacement != null)
+            return tell("请先处理输入框里的草稿")
+        composing = card.choiceText(index)
+        send()
+    }
+
+    private fun updateCard(card: Obj) {
+        val id = card.str("ask_id")
+        if (id.isBlank()) return
+        if (card.str("state") == "open") openAsk = card
+        else if (openAsk.str("ask_id") == id) openAsk = empty
+        lines = lines.map { if (it.ask.str("ask_id") == id) it.copy(ask = card) else it }
+    }
+
+    fun demoQuestion() {
+        if (!demo || !canAct) return
+        if (openAsk.isNotEmpty()) return go(Screen.CHAT)
+        val id = UUID.randomUUID().toString().replace("-", "")
+        val card = buildJsonObject {
+            put("ask_id", id)
+            put("message_id", id)
+            put("state", "open")
+            put("question", "周末想去哪儿走走？")
+            put("options", JsonArray(listOf("海边","山里","留在家里").map { JsonPrimitive(it) }))
+        }
+        val tool = empty.text("label","提问").text("status","succeeded")
+        lines += Line(id,id,(lines.lastOrNull()?.seq ?: 0L)+1,false,card.str("question"),1,
+            ask=card,tools=listOf(tool))
+        openAsk = card
+        go(Screen.CHAT)
+    }
+
+    fun dismissAsk() {
+        if (demo) return updateCard(openAsk.text("state","dismissed"))
+        val gate = api ?: return
+        val id = openAsk.str("ask_id")
+        if (!canAct || !id.matches(Regex("[a-f0-9]{32}"))) return
+        editing = true
+        scope.launch {
+            try {
+                gate.call("asks/$id/dismiss", "POST", empty)
+                if (openAsk.str("ask_id") == id) updateCard(openAsk.text("state", "dismissed"))
+            } catch (e: Exception) {
+                ensureActive()
+                tell(e.readable())
+                reconnect++
+            } finally { if (isActive) editing = false }
+        }
+    }
+
     var quotePart by mutableStateOf<QuoteRef?>(null)
         private set
     fun quoteSelection(line: Line, ref: QuoteRef) {
         replacement = null
         quote = line
+        if (ref.text.codePointCount(0,ref.text.length) > 4096 ||
+            line.body.substring(ref.start,ref.end) != ref.text) {
+            quote = null
+            return tell("请选择一段连续正文，最多 4096 字，不能跨过心声")
+        }
+        if (!demo && !features.yes("quote_v2")) return tell("当前网关仅支持整条引用")
         quotePart = ref
     }
     var replacement by mutableStateOf<Line?>(null)
@@ -160,6 +226,8 @@ class CompanionState(app: Application) : AndroidViewModel(app) {
         ready = true
         session++
         api = next
+        openAsk = empty
+        liveTools = emptyList()
         content.clear()
         errors.clear()
         fetching.clear()
@@ -245,12 +313,13 @@ class CompanionState(app: Application) : AndroidViewModel(app) {
             try {
                 val value = gate.call(path + query)
                 ensureActive()
-                if (requestIds[path] == index) content[path] = value
+                if (requestIds[path] == index && (path != "profile" || value.long("revision") >= profile.long("revision")))
+                    content[path] = value
             } catch (e: Exception) {
                 ensureActive()
                 if (requestIds[path] == index) {
                     errors[path] = e.readable()
-                    content.remove(path)
+                    if (path != "profile") content.remove(path)
                 }
             } finally {
                 if (isActive && requestIds[path] == index) fetching[path] = false
@@ -420,7 +489,8 @@ class CompanionState(app: Application) : AndroidViewModel(app) {
                 if (line.version % 2L == 1L) "明早见。记得看看新开的那朵花。" else "那就把这束花留在窗边吧。"
             } else demoReplies.getOrNull(target.toInt() - 1) ?: return
             demoReplies = demoReplies + text
-            lines = lines.dropLast(1) + line.copy(body = text, version = line.version+1, summary = "")
+            if (openAsk.str("message_id") == line.id) openAsk = empty
+            lines = lines.dropLast(1) + line.copy(body = text, version = line.version+1, summary = "", ask=empty, tools=emptyList())
             return
         }
         editing = true
@@ -496,6 +566,7 @@ class CompanionState(app: Application) : AndroidViewModel(app) {
         if (gate == null) {
             if (current == lines.lastOrNull()) demoReplies = emptyList()
             lines = lines.filterNot { it.turn == line.turn }
+            if (openAsk.str("message_id") == line.id) openAsk = empty
             demoFiles.remove(line.turn)
             return
         }
@@ -527,15 +598,22 @@ class CompanionState(app: Application) : AndroidViewModel(app) {
         val options = buildJsonObject {
             if (file != null) put("attachment", file)
             if (ref != null) put("reply_to",ref.id)
+            quotePart?.let { put("quote",it.payload()) }
+            if (edit == null && openAsk.isNotEmpty()) put("ask_answer",openAsk.answerPayload(text))
             if (edit != null) put("replace",buildJsonObject {
                 put("turn_id",edit.turn)
                 put("version",edit.version)
             })
         }
-        val entry = pending?.takeIf { it.body == text && it.options == options }
+        // A lost HTTP response may be followed by an SSE event closing the card.
+        // Retry with the original client ID even if that event changed openAsk.
+        val entry = pending?.takeIf {
+            it.body == text && (it.options == options || ("ask_answer" in it.options &&
+                it.options - "ask_answer" == options - "ask_answer"))
+        }
             ?: Pending(UUID.randomUUID().toString(), text, options)
         fun outgoing(id: String, turn: String, seq: Long) = Line(id, turn, seq, true, text, 1,
-            replyTo=ref?.id.orEmpty(), attachment=file?.let { Obj(it - "data") } ?: empty)
+            replyTo=ref?.id.orEmpty(), quote=options.obj("quote"), attachment=file?.let { Obj(it - "data") } ?: empty)
         val original = composing
         pending = entry
         sending = true
@@ -543,6 +621,11 @@ class CompanionState(app: Application) : AndroidViewModel(app) {
         val job = scope.launch {
             try {
                 if (gate == null) {
+                    if (openAsk.isNotEmpty()) {
+                        val answer = options.obj("ask_answer")
+                        updateCard(if (answer.isEmpty()) openAsk.text("state","void")
+                            else openAsk.text("state","answered").with("choice", answer.getValue("choice")))
+                    }
                     demoReplies = emptyList()
                     composing = ""
                     if (edit != null) {
@@ -561,7 +644,7 @@ class CompanionState(app: Application) : AndroidViewModel(app) {
                     }
                     lines = lines + Line("a" + entry.id, entry.id, lines.last().seq+1, false, reply, 1, "这条回复来自本机演示。")
                 } else {
-                    val receipt = gate.post(entry.id, text, options)
+                    val receipt = gate.post(entry.id, text, entry.options)
                     accepted(receipt.str("turn_id"))
                     if (composing == original) composing = ""
                     clearDraft()
@@ -572,7 +655,8 @@ class CompanionState(app: Application) : AndroidViewModel(app) {
                         workingAttempt = ""
                     }
                     if (lines.none { it.id == receipt.str("message_id") }) {
-                        lines = lines + outgoing(receipt.str("message_id"), turn, receipt.long("seq"))
+                        lines = lines.mergeLine(outgoing(receipt.str("message_id"), turn, receipt.long("seq"))
+                            .copy(quote=receipt.obj("quote")))
                     }
                     // Keep the current stream and earlier pages when the POST succeeds.
                     if (workingTurn == turn) {
@@ -586,7 +670,11 @@ class CompanionState(app: Application) : AndroidViewModel(app) {
                 pending = null
             } catch (e: Exception) {
                 ensureActive()
-                tell(e.readable() + "，保留原文再次发送可重试")
+                if (e is Status && e.code in listOf(404,409,422) && ("ask_answer" in options || "quote" in options)) {
+                    pending = null
+                    reconnect++
+                    tell("提问或引用可能已变化，草稿已保留，请确认后再发")
+                } else tell(e.readable() + "，保留原文再次发送可重试")
             } finally { if (isActive) sending = false }
         }
         if (gate == null) demoJob = job
@@ -611,7 +699,14 @@ class CompanionState(app: Application) : AndroidViewModel(app) {
         var backoff = 1000L
         while (currentCoroutineContext().isActive) {
             try {
+                val boot = gate.bootstrap()
+                content["bootstrap"] = boot
                 val page = gate.messages()
+                currentCoroutineContext().ensureActive()
+                val profile = (page["profile"] as? Obj) ?: boot.obj("profile")
+                if (profile.long("revision") >= this.profile.long("revision")) content["profile"] = profile
+                openAsk = page.obj("open_ask")
+                liveTools = emptyList()
                 lines = page.rows("messages").map { it.line() }
                 more = page.yes("has_more")
                 partial = null
@@ -637,6 +732,16 @@ class CompanionState(app: Application) : AndroidViewModel(app) {
                             stream.reset()
                         }
                         when (event.kind) {
+                            "profile.updated" -> load("profile")
+                            "ask", "ask.updated" -> updateCard(d)
+                            "tool.started", "tool.finished" -> {
+                                if (workingTurn == d.str("turn_id") && workingAttempt == d.str("attempt_id"))
+                                    liveTools = liveTools.upsertTool(d)
+                                lines = lines.map { line ->
+                                    if (line.turn == d.str("turn_id") && line.tools.any { it.long("tool_id") == d.long("tool_id") })
+                                        line.copy(tools=line.tools.upsertTool(d)) else line
+                                }
+                            }
                             "text.delta" -> {
                                 if (stream.append(d) && render?.isActive != true) {
                                     render = scope.launch {
@@ -648,6 +753,7 @@ class CompanionState(app: Application) : AndroidViewModel(app) {
                                 workingAttempt = d.str("attempt_id")
                             }
                             "turn.started", "regeneration.queued" -> {
+                                liveTools = emptyList()
                                 partial = null
                                 workingTurn = d.str("turn_id")
                                 workingAttempt = d.str("attempt_id")
@@ -655,7 +761,10 @@ class CompanionState(app: Application) : AndroidViewModel(app) {
                             "message.created", "message.updated" -> {
                                 val msg = d.line()
                                 lines = lines.mergeLine(msg)
-                                if (!msg.mine && !msg.proactive) partial = null
+                                if (!msg.mine && !msg.proactive) {
+                                    partial = null
+                                    liveTools = emptyList()
+                                }
                                 invalidateInitiative()
                                 if (msg.proactive || event.kind == "message.updated") refreshCompanion()
                             }
@@ -663,12 +772,17 @@ class CompanionState(app: Application) : AndroidViewModel(app) {
                                 val deleted = d.str("id")
                                 if (quote?.id == deleted) quote=null
                                 if (selected?.id == deleted) { selected=null; if(sheet==Sheet.ACTIONS) sheet=null }
-                                lines = lines.filterNot { it.id == deleted }
+                                if (openAsk.str("message_id") == deleted) openAsk = empty
+                                lines = lines.filterNot { it.id == deleted }.map {
+                                    if (it.quote.str("source_message_id") == deleted)
+                                        it.copy(quote=it.quote.with("source_deleted",JsonPrimitive(true))) else it
+                                }
                                 invalidateInitiative()
                                 refreshCompanion()
                             }
                             else -> if (event.kind.startsWith("turn.") || event.kind.startsWith("regeneration.")) {
                                 if (workingTurn == d.str("turn_id")) {
+                                    liveTools = emptyList()
                                     workingTurn = ""
                                     workingAttempt = ""
                                     partial = null

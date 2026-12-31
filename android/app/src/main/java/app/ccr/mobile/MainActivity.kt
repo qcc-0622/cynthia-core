@@ -132,6 +132,11 @@ class Chrome {
 val LocalChrome = staticCompositionLocalOf { Chrome() }
 
 @Composable fun Art(index: Int, modifier: Modifier) {
+    val custom = LocalAvatars.current[index]
+    if (custom != null) {
+        androidx.compose.foundation.Image(custom,null,Modifier.clip(CircleShape).then(modifier))
+        return
+    }
     val image = LocalArt.current
     val pos = when (index) {
         0 -> IntOffset(83, 61)
@@ -205,7 +210,7 @@ val LocalChrome = staticCompositionLocalOf { Chrome() }
         Box(Modifier.align(Alignment.Center)) {
             Pill(if (chat) ({ s.go(Screen.MODELS) }) else null) {
                 Spacer(Modifier.width(if (narrow) 11.dp else 20.dp))
-                Txt(page.label, if(narrow) 16 else 18, modifier=Modifier.widthIn(max=(this@BoxWithConstraints.maxWidth-146.dp).coerceAtLeast(0.dp)),
+                Txt(if (chat) s.assistantName else page.label, if(narrow) 16 else 18, modifier=Modifier.widthIn(max=(this@BoxWithConstraints.maxWidth-146.dp).coerceAtLeast(0.dp)),
                     strong = !chat, lines=1, family = face)
                 if (chat) Icon(Lucide.ChevronDown, null, Modifier.padding(start=6.dp).size(15.dp))
                 Spacer(Modifier.width(if (narrow) 11.dp else 20.dp))
@@ -464,6 +469,7 @@ private fun AnimatedContentTransitionScope<Screen?>.stackMotion(back: Boolean, d
     MaterialTheme(colorScheme = colors, shapes = LotusShapes, typography = remember(family) { Typography().withFamily(family) }) {
         CompositionLocalProvider(LocalArt provides ImageBitmap.imageResource(R.drawable.cameos),
             LocalChrome provides remember { Chrome() },
+            LocalAvatars provides rememberAvatars(s),
             LocalIndication provides SoftPress,
             LocalTextStyle provides TextStyle(fontFamily = family, color = Ink)) {
             Box(Modifier.fillMaxSize().background(Paper)
