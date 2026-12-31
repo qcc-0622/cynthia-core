@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from . import asks, controls, delivery, initiative, media, profile, quotes, tools
+from . import audio, voice, asks, controls, delivery, initiative, media, profile, quotes, tools
 from .telegram import Telegram
 from .integration import Services
 from .life import InvalidOutreach, SettingsChanged, SettingsUpdate, UnknownModel
@@ -175,7 +175,10 @@ def create_app(db_path: Path, bindings: dict[str, str], *, model: Model | None =
                services: Services | None = None, event_retention: int = 1000,
                life_binding: str | None = None, owner_reads: APIRouter | None = None,
                outreach: Adapters | None = None, enable_ccr_delivery: bool = False,
-               telegram: Telegram | None = None, private_bots=(), health=None) -> FastAPI:
+               telegram: Telegram | None = None, private_bots=(), health=None,
+               asr: voice.Recognizer | None = None) -> FastAPI:
+    if asr and life_binding is None:
+        raise ValueError("Transcription requires an owner device")
     if model is not None and services is not None:
         raise ValueError("Configure only one inference source")
     tokens = dict(bindings)
@@ -300,13 +303,38 @@ def create_app(db_path: Path, bindings: dict[str, str], *, model: Model | None =
 
     def features():
         return {"profile": True, "quote_v2": True, "assistant_quote": True, "tool_activity": True,
-                "ask_user": bool(services and services.ask_user), "transcribe": False}
+                "ask_user": bool(services and services.ask_user), "transcribe": asr is not None}
 
     @app.get("/v1/bootstrap")
     def bootstrap(response: Response, _=Depends(binding)):
         response.headers["Cache-Control"] = "no-store"
         return {"server_version": SERVER_VERSION, "features": features(), "profile": store.profile(),
-                "transcribe": None}
+                "transcribe": ({"formats": asr.formats, "max_bytes": audio.MAX_BYTES,
+                                "max_duration_ms": audio.MAX_MS} if asr else None)}
+
+    recording = asyncio.Lock()
+
+    @app.post("/v1/transcribe")
+    async def transcribe(request: Request, response: Response, _=Depends(owner_device)):
+        if asr is None:
+            raise ApiError(503, "asr_unavailable")
+        kind = audio.canonical(media_type(request))
+        if kind not in asr.formats:
+            raise ApiError(415, "unsupported_audio_format")
+        if recording.locked():
+            raise ApiError(429, "asr_busy", True)
+        async with recording:
+            try:
+                raw = await asyncio.wait_for(read_body(request, audio.MAX_BYTES, "audio_too_large"), 30)
+                duration = audio.probe(raw, kind)
+                response.headers["Cache-Control"] = "no-store"
+                return await voice.transcribe(app.state.runtime, asr, raw, kind, duration)
+            except audio.InvalidAudio as exc:
+                raise ApiError(422, exc.code) from None
+            except (asyncio.TimeoutError, voice.Timeout):
+                raise ApiError(504, "asr_timeout", True) from None
+            except voice.Failed:
+                raise ApiError(502, "asr_failed", True) from None
 
     @app.get("/v1/profile")
     def read_profile(response: Response, _=Depends(binding)):

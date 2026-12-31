@@ -38,7 +38,7 @@ class ReportTests(unittest.TestCase):
         self.db.settle_usage(self.bill("ok"))
         self.reserve("unsettled", "2026-06-14T18:34:23.000Z")
         rows, pending, totals = companion_rows(self.db, self.start)
-        self.assertEqual(pending, {"chat": 1, "summary": 0, "mood": 0, "outreach": 0, "draft": 0})
+        self.assertEqual(pending, {"chat": 1, "summary": 0, "mood": 0, "outreach": 0, "draft": 0, "asr": 0})
         self.assertEqual(totals["chat"], {"CNY": 1500, "credits": 0})
         self.assertEqual(rows["chat"][0]["dh"], "2026-06-14T05")
         self.assertEqual(rows["chat"][0]["input_tokens"], 30)
@@ -64,7 +64,7 @@ class ReportTests(unittest.TestCase):
         self.assertEqual({r["upstream"][0] for r in rows["summary"]}, {"alternate", "lab"})
         self.assertEqual(totals["summary"]["CNY"], 3000)
         self.assertEqual(rows["chat"], [])
-        self.assertEqual(pending, {"chat": 0, "summary": 1, "mood": 0, "outreach": 0, "draft": 0})
+        self.assertEqual(pending, {"chat": 0, "summary": 1, "mood": 0, "outreach": 0, "draft": 0, "asr": 0})
 
     def test_v10_original_check_constraint_and_both_purposes_survive_upgrade(self):
         # Run the original migrations only, stopping immediately before v11.

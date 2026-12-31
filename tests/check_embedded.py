@@ -12,6 +12,8 @@ from unittest.mock import patch
 import httpx
 
 from cynthia.gateway import Gateway
+from cynthia.voice import Recognizer
+from tests.test_voice import wav
 from cynthia.integration import Services
 from cynthia.ombre import Ombre
 from cynthia.outreach import Adapters, Endpoint
@@ -44,7 +46,11 @@ class EmbeddedCheck(unittest.IsolatedAsyncioTestCase):
             headers={"Authorization": "Bearer " + TOKEN}))
         memory = await self.enterAsyncContext(httpx.AsyncClient(
             base_url="http://brain.invalid", transport=httpx.MockTransport(lab.brain)))
-        opts = dict(bindings={"device1": "phone", "device2": "telegram-sim"}, owner="phone",
+        async def recognize(raw, kind):
+            return "只进草稿", None
+
+        opts = dict(asr=Recognizer("mock", "fixture", ("audio/wav",), 60000, recognize),
+                    bindings={"device1": "phone", "device2": "telegram-sim"}, owner="phone",
                     outreach=Adapters({"cynthia": Endpoint("phone", lambda: True),
                                        "telegram": Endpoint("telegram-sim", lambda: True)},
                                       readers={"diary": diary_signal, "todo": reminder_signal}),
@@ -96,9 +102,18 @@ class EmbeddedCheck(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(gateway_report.status_code, 200)
             self.assertEqual(gateway_report.json()["daily"], daily["daily"])
             self.assertEqual(daily["day_start_hour"], 5)
+            self.assertEqual(daily["asr_usage"]["today"]["messages"], 0)
+            self.assertEqual(daily["pending"]["asr"], 0)
             self.assertEqual(daily["today"]["hit_rate"], 90.)
             self.assertEqual(daily["today"]["cost"], .25)
             self.assertNotIn("private", str(daily))
+            result = await client.post("/v1/transcribe", content=wav(), headers={"Content-Type": "audio/wav"})
+            self.assertEqual(result.json()["text"], "只进草稿")
+            report = (await client.get("/v1/usage/daily")).json()
+            self.assertEqual(report["asr_usage"]["today"]["messages"], 1)
+            self.assertEqual(report["companion_amount_micros"]["asr"]["CNY"], 1000)
+            self.assertEqual(report["today"], daily["today"])
+            self.assertNotIn("只进草稿", str(report))
 
             setup = await client.put("/v1/life/settings", json={
                 "revision": 0, "settings": {"mood_enabled": True, "wake_enabled": True}})

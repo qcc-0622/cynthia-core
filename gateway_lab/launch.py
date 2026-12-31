@@ -18,6 +18,7 @@ from cynthia.private import QQ, WeChat
 from cynthia.privacy import sensitive
 from cynthia.telegram import Telegram
 from .app import create_gateway
+from .asr import AsrSettings, recognizer
 from .contact_sources import diary_signal, reminder_signal
 from .connected import _provider, cached_balance_ok
 from .embedded import mount_companion
@@ -69,6 +70,7 @@ class Settings(Strict):
     tools: list[Grant] = Field(default_factory=list)
     include_portrait: bool = False
     ask_user: bool = True
+    asr: AsrSettings | None = None
     ccr_delivery: bool = False
     qq: Account | None = None
     wechat: Account | None = None
@@ -93,6 +95,8 @@ class Settings(Strict):
             raise ValueError("Provide a dedicated private device token")
         secrets = [self.brain_token.get_secret_value()] + [
             account.credential.get_secret_value() for account in (self.qq,self.wechat,self.telegram) if account]
+        if self.asr:
+            secrets.extend([self.asr.key_id.get_secret_value(), self.asr.secret.get_secret_value()])
         if any(not s.strip() or phone == s for s in secrets):
             raise ValueError("Invalid or reused device credential")
         if not Path(self.directory).is_absolute() or not Path(self.persona_file).is_absolute():
@@ -204,7 +208,7 @@ def build(host,cfg,*,model_transport=None,brain_transport=None):
             bindings,outreach,bots = accounts(cfg)
             mount_companion(host,path=Path(cfg.directory)/"core.db",bindings=bindings,owner="phone",
                             services=services,outreach=outreach,private_bots=bots,health=cloud(cfg.huawei),
-                            enable_ccr_delivery=cfg.ccr_delivery)
+                            enable_ccr_delivery=cfg.ccr_delivery, asr=recognizer(cfg.asr))
             async with host.router.lifespan_context(host) as state:
                 for grant in cfg.tools:
                     await reads.authorize(grant.name,url=grant.url,auth_env_var=grant.auth_env_var)

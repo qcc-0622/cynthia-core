@@ -8,7 +8,7 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 from uuid import uuid4
 
-from . import asks, context, controls, delivery, initiative, life, media, metrics, profile, quotes, tools, versions
+from . import asks, context, controls, delivery, initiative, life, media, metrics, profile, quotes, tools, versions, voice
 from .privacy import sensitive
 from .tools import label as tools_label
 
@@ -122,7 +122,8 @@ COMMIT;
 """
 
 _STEPS = [(profile.SCHEMA, profile.COLUMNS), (quotes.SCHEMA, quotes.COLUMNS),
-          (tools.ACTIVITY_SCHEMA, tools.ACTIVITY_COLUMNS), (asks.SCHEMA, asks.COLUMNS)]
+          (tools.ACTIVITY_SCHEMA, tools.ACTIVITY_COLUMNS), (asks.SCHEMA, asks.COLUMNS),
+          (voice.SCHEMA, [])]
 UNSET = object()
 LATEST = 17 + len(_STEPS)
 

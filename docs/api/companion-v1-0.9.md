@@ -159,7 +159,7 @@ data: {"revision":5}
 
 1. 先看原文 `content[start:end]` 是否**逐字**等于 `text`。相等就原样保存。
 2. 不相等时，在原文里查找 `text` 的所有出现位置。找到就取离请求 `start` 最近的一处，**改正**偏移后保存。
-3. 找不到返回 `422 quote_mismatch`，消息不入库。客户端应退回"引用整条"（把整条原文作为 `text`，`start=0`，`end=原文 UTF-16 长度`）重试。
+3. 找不到返回 `422 quote_mismatch`，消息不入库。客户端保留草稿并提示用户确认引用。不要把隐藏心声或整段原文自动加入重试。
 
 - 保存的是完整 `text`。进入模型提示词时只放前 300 个字符，超出部分以 `…` 结尾。只有本轮的引用进入提示词，历史消息的引用不重复注入。
 - `reply_to` 仍然兼容。带了 `quote` 而没带 `reply_to` 时，服务端自动把 `reply_to` 设成 `source_message_id`。两者都带且不同，返回 `422 invalid_input`。只带 `reply_to` 的旧请求行为不变（整条引用，提示词里放前 2048 字）。
@@ -327,7 +327,8 @@ data: {"turn_id":"t7…","attempt_id":"g1…","ask_id":"5b…","message_id":"9a�
 - 请求体上限 2 MiB（2097152 字节）。时长上限 60 秒，下限 0.2 秒。服务端从文件头读时长（WAV 按数据长度，Ogg 按最后一页的 granule，MP4 按 `mvhd`），读不出时长视为无效音频。
 - 同一时间只处理一个请求，另一个请求进来返回 `429 asr_busy`。单次最多等 30 秒。
 - 音频只在内存里处理，不写盘、不进日志、不进记忆、不入聊天记录。识别出的文字也不保存，客户端决定是否把它放进草稿或直接发送。
-- 用量记账：每次调用在 Core 的 `transcriptions` 表记一笔（时长、上游、引擎、金额，不含音频和文字），并出现在 `GET /v1/usage/daily` 的 `asr_usage` 和 `pending.asr` 里。
+- [可选转写配置](../../deploy/systemd/README.md#可选的网关转写)要求明确绑定主人设备。
+- 用量记账　每次调用在 Core 的 `transcriptions` 表记一笔（时长、上游、引擎、金额，不含音频和文字），并出现在 `GET /v1/usage/daily` 的 `asr_usage` 和 `pending.asr` 里。
 
 成功：
 

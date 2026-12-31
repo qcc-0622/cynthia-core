@@ -43,6 +43,20 @@ def companion_rows(store, start):
                 group["cache_read"] += item["cache_read"]
                 group["cache_write"] += item["cache_write"]
                 group["micros"] += item["amount_micros"]
+        pending["asr"] = 0
+        for row in db.execute("SELECT * FROM transcriptions WHERE created_at>=?", (since,)):
+            if row["amount_micros"] is None:
+                pending["asr"] += 1
+                continue
+            hour = datetime.fromisoformat(row["created_at"]).astimezone(TZ).isoformat()[:13]
+            key = "asr", hour, row["provider"], row["engine"], "CNY"
+            group = groups.setdefault(key, {
+                "dh": hour, "upstream": (row["provider"], "CNY"), "model": row["engine"],
+                "messages": 0, "input_tokens": 0, "output_tokens": 0,
+                "cache_write": 0, "cache_read": 0, "micros": 0,
+            })
+            group["messages"] += 1
+            group["micros"] += row["amount_micros"]
     by_purpose = {key: [] for key in pending}
     totals = {p: {"CNY": 0, "credits": 0} for p in by_purpose}
     for (purpose, _, _, _, unit), group in groups.items():
@@ -86,7 +100,7 @@ async def combined_report(store, days, day_start_hour):
     result = _fold(api, rows, today, days, now, day_start_hour, credits)
     result.update(source="gateway_archive+companion", pending=pending,
                   companion_amount_micros=totals)
-    for purpose in ("summary", "mood", "outreach", "draft"):
+    for purpose in ("summary", "mood", "outreach", "draft", "asr"):
         calls = extra[purpose]
         pool = {r["upstream"] for r in calls if r["upstream"][1] == "credits"}
         result[purpose + "_usage"] = _fold(api, calls, today, days, now, day_start_hour, pool)

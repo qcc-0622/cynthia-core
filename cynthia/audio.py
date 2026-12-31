@@ -33,8 +33,11 @@ def _wav(raw):
         with wave.open(io.BytesIO(raw)) as audio:
             if (audio.getnchannels(), audio.getsampwidth(), audio.getframerate()) != (1, 2, 16000):
                 raise InvalidAudio("Expected 16 kHz mono 16-bit PCM")
-            return audio.getnframes() * 1000 // 16000
-    except (wave.Error, EOFError, struct.error) as exc:
+            frames = audio.getnframes()
+            if frames * 2 > len(raw) or len(audio.readframes(frames)) != frames * 2:
+                raise InvalidAudio("Truncated WAV")
+            return frames * 1000 // 16000
+    except (wave.Error, EOFError, struct.error, RuntimeError) as exc:
         raise InvalidAudio("Bad WAV") from exc
 
 
@@ -42,11 +45,23 @@ def _ogg(raw):
     head = 27 + raw[26] if len(raw) > 27 and raw.startswith(b"OggS") else 0
     if not head or raw[head:head + 8] != b"OpusHead" or len(raw) < head + 19:
         raise InvalidAudio("Expected Ogg Opus")
+    if raw[head + 9] != 1:
+        raise InvalidAudio("Expected mono Opus")
     pre_skip = struct.unpack_from("<H", raw, head + 10)[0]
-    last = raw.rfind(b"OggS\x00")
-    if last < 0 or last + 14 > len(raw):
-        raise InvalidAudio("Truncated Ogg")
-    granule = struct.unpack_from("<q", raw, last + 6)[0]
+    pos = 0
+    while pos < len(raw):
+        if (pos + 27 > len(raw) or raw[pos:pos + 5] != b"OggS\x00" or
+                raw[pos + 14:pos + 18] != raw[14:18]):
+            raise InvalidAudio("Invalid Ogg stream")
+        end = pos + 27 + raw[pos + 26]
+        length = sum(raw[pos + 27:end])
+        if end + length > len(raw):
+            raise InvalidAudio("Truncated Ogg")
+        granule = struct.unpack_from("<q", raw, pos + 6)[0]
+        final = bool(raw[pos + 5] & 4)
+        pos = end + length
+        if final != (pos == len(raw)):
+            raise InvalidAudio("Missing or early end of stream")
     if granule < pre_skip:
         raise InvalidAudio("No audio pages")
     return (granule - pre_skip) * 1000 // 48000
@@ -68,11 +83,29 @@ def _boxes(raw, start, end):
         start += size
 
 
+def _child(raw, bounds, name):
+    for kind, lo, hi in _boxes(raw, *bounds):
+        if kind == name:
+            return lo, hi
+    raise InvalidAudio("Missing MP4 audio box")
+
+
 def _mp4(raw):
-    kinds = {kind: (lo, hi) for kind, lo, hi in _boxes(raw, 0, len(raw))}
-    if b"ftyp" not in kinds or b"moov" not in kinds:
-        raise InvalidAudio("Expected MP4 audio")
-    for kind, lo, hi in _boxes(raw, *kinds[b"moov"]):
+    root = (0, len(raw))
+    _child(raw, root, b"ftyp")
+    payload = _child(raw, root, b"mdat")
+    movie = _child(raw, root, b"moov")
+    tracks = [(lo, hi) for kind, lo, hi in _boxes(raw, *movie) if kind == b"trak"]
+    if len(tracks) != 1 or payload[0] == payload[1]:
+        raise InvalidAudio("Expected a single audio track")
+    media = _child(raw, tracks[0], b"mdia")
+    lo, hi = _child(raw, media, b"hdlr")
+    if hi - lo < 12 or raw[lo + 8:lo + 12] != b"soun":
+        raise InvalidAudio("Expected audio")
+    table = _child(raw, _child(raw, media, b"minf"), b"stbl")
+    lo, hi = _child(raw, table, b"stsd")
+    _child(raw, (lo + 8, hi), b"mp4a")
+    for kind, lo, hi in _boxes(raw, *movie):
         if kind == b"mvhd" and hi - lo >= 32:
             if raw[lo] == 1:
                 timescale, duration = struct.unpack_from(">IQ", raw, lo + 20)
