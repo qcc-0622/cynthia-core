@@ -99,9 +99,12 @@ class MotionTest : ScreenFixture() {
         val summary = getNode(view,"展开思考摘要").boundsInRoot
         val heart = getNode(view,"展开手写思考").boundsInRoot
         val bubble = getNode(view,"白色洋桔梗").boundsInRoot
-        assertTrue(summary.top < bubble.top && summary.center.y < bubble.center.y)
-        assertTrue(summary.left < bubble.right && summary.center.x >= bubble.right)
-        assertTrue(summary.right <= heart.left && heart.right <= view.width)
+        for (mark in listOf(summary, heart)) {
+            assertTrue(mark.left >= bubble.left && mark.right <= bubble.right)
+            assertTrue(mark.top >= bubble.top && mark.bottom <= bubble.bottom)
+            assertTrue(mark.center.y <= bubble.center.y)
+        }
+        assertTrue(summary.right <= heart.left)
         captureFrame(16)
         val points = mutableListOf<Float>()
         motion("展开手写思考",24) { points += nextTop() }

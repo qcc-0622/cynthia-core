@@ -95,6 +95,11 @@ class CompactScreenTest : ScreenFixture() {
         settle(800)
         assertTrue(s.lines.last().mine)
         assertFalse(s.busy)
+        s.demoQuestion()
+        settle(700)
+        capture(view,"ASK_COMPACT")
+        assertTrue(getNode(view,"自己填写答案").boundsInRoot.bottom <= view.height)
+        press(view,"跳过这个问题")
         controller.pause().stop().destroy()
     }
 
@@ -286,17 +291,44 @@ class ScreenTest : ScreenFixture() {
         capture(view,"PAINTING")
         getNode(view,"主动来信")
         s.painting = false
+        s.composing = "还没写完的消息"
+        val quotedLine = s.lines.last { !it.mine }
+        s.quote = quotedLine
+        val attachment = empty.text("name","周末路线.txt").text("mime","text/plain")
+        s.upload = attachment
         s.demoQuestion()
         settle(700)
         getNode(view,"周末想去哪儿")
-        press(view,"工具记录")
-        getNode(view,"提问 · 已完成")
         capture(view,"ASK")
+        val longRow = getNode(view,"先去花市").boundsInRoot
+        val shortRow = getNode(view,"B. 山里").boundsInRoot
+        assertTrue("long=$longRow short=$shortRow",longRow.height > shortRow.height)
+        assertTrue(longRow.bottom <= getNode(view,"自己填写答案").boundsInRoot.top)
         press(view,"B. 山里")
         settle(800)
         assertTrue(s.openAsk.isEmpty())
         assertEquals(1L,s.lines.last { it.ask.isNotEmpty() }.ask.long("choice"))
         assertEquals("B. 山里", s.lines.last { it.mine }.body)
+        assertTrue(s.lines.last { it.mine }.replyTo.isEmpty())
+        assertTrue(s.lines.last { it.mine }.attachment.isEmpty())
+        assertEquals(attachment,s.upload)
+        assertEquals(quotedLine,s.quote)
+        assertEquals("还没写完的消息",s.composing)
+        press(view,"工具记录")
+        getNode(view,"提问 · 已完成")
+        s.demoQuestion()
+        settle(700)
+        val write = getNode(view,"自己填写答案").config[SemanticsActions.SetText]
+        assertTrue(write.action?.invoke(androidx.compose.ui.text.AnnotatedString("B. 山里")) == true)
+        settle()
+        activity.onBackPressedDispatcher.onBackPressed()
+        settle()
+        press(view,"继续回答")
+        press(view,"发送回答")
+        settle(800)
+        assertTrue(s.openAsk.isEmpty())
+        assertEquals(kotlinx.serialization.json.JsonNull,s.lines.last { it.ask.isNotEmpty() }.ask["choice"])
+        assertEquals("还没写完的消息",s.composing)
         s.demoQuestion()
         settle(700)
         press(view,"跳过这个问题")

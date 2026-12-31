@@ -103,12 +103,15 @@ class CompanionState(app: Application) : AndroidViewModel(app) {
     var liveTools by mutableStateOf(listOf<Obj>())
         private set
 
-    fun choose(card: Obj, index: Int) {
-        if (!canAct || reading || openAsk.str("ask_id") != card.str("ask_id")) return
-        if (composing.isNotBlank() || upload != null || quote != null || replacement != null)
-            return tell("请先处理输入框里的草稿")
-        composing = card.choiceText(index)
-        send()
+    var foldedAskId by mutableStateOf("")
+    val showingQuestion get() = page == Screen.CHAT && sheet == null &&
+        openAsk.isNotEmpty() && openAsk.str("ask_id") != foldedAskId
+
+    fun respond(card: Obj, index: Int? = null, custom: String = "") {
+        if (card.isEmpty() || openAsk.str("ask_id") != card.str("ask_id")) return
+        if (index != null && index !in card.strings("options").indices) return
+        val text = index?.let { card.choiceText(it) } ?: custom.trim()
+        if (text.isNotBlank()) submitMessage(text, index)
     }
 
     private fun updateCard(card: Obj) {
@@ -121,6 +124,7 @@ class CompanionState(app: Application) : AndroidViewModel(app) {
 
     fun demoQuestion() {
         if (!demo || !canAct) return
+        foldedAskId = ""
         if (openAsk.isNotEmpty()) return go(Screen.CHAT)
         val id = UUID.randomUUID().toString().replace("-", "")
         val card = buildJsonObject {
@@ -128,7 +132,7 @@ class CompanionState(app: Application) : AndroidViewModel(app) {
             put("message_id", id)
             put("state", "open")
             put("question", "周末想去哪儿走走？")
-            put("options", JsonArray(listOf("海边","山里","留在家里").map { JsonPrimitive(it) }))
+            put("options", JsonArray(listOf("海边","山里","留在家里","先去花市挑一束洋桔梗，等傍晚凉快一点，再沿着河边慢慢走回家").map { JsonPrimitive(it) }))
         }
         val tool = empty.text("label","提问").text("status","succeeded")
         lines += Line(id,id,(lines.lastOrNull()?.seq ?: 0L)+1,false,card.str("question"),1,
@@ -587,19 +591,23 @@ class CompanionState(app: Application) : AndroidViewModel(app) {
 
     suspend fun file(line: Line) = api?.call("turns/${line.turn}/attachment") ?: demoFiles.getValue(line.turn)
 
-    fun send(accepted: (String) -> Unit = {}) {
+    fun send(accepted: (String) -> Unit = {}) = submitMessage(accepted=accepted)
+
+    private fun submitMessage(answerText: String? = null, choice: Int? = null, accepted: (String) -> Unit = {}) {
         if (reading) return
-        val text = composing.trim().ifEmpty { if (upload != null) "请看看这份附件。" else "" }
+        val fromCard = answerText != null
+        val text = answerText ?: composing.trim().ifEmpty { if (upload != null) "请看看这份附件。" else "" }
         if (!canAct || text.isEmpty()) return
         if (text.length > 16384) return tell("每条消息最多 16384 个字符")
-        val edit = replacement
-        val file = upload
-        val ref = quote
+        val edit = replacement.takeUnless { fromCard }
+        val file = upload.takeUnless { fromCard }
+        val ref = quote.takeUnless { fromCard }
         val options = buildJsonObject {
             if (file != null) put("attachment", file)
             if (ref != null) put("reply_to",ref.id)
-            quotePart?.let { put("quote",it.payload()) }
-            if (edit == null && openAsk.isNotEmpty()) put("ask_answer",openAsk.answerPayload(text))
+            if (!fromCard) quotePart?.let { put("quote",it.payload()) }
+            if (fromCard) put("ask_answer",openAsk.answerPayload(choice))
+            else if (edit == null && openAsk.isNotEmpty()) put("ask_answer",openAsk.answerPayload(text))
             if (edit != null) put("replace",buildJsonObject {
                 put("turn_id",edit.turn)
                 put("version",edit.version)
@@ -608,7 +616,7 @@ class CompanionState(app: Application) : AndroidViewModel(app) {
         // A lost HTTP response may be followed by an SSE event closing the card.
         // Retry with the original client ID even if that event changed openAsk.
         val entry = pending?.takeIf {
-            it.body == text && (it.options == options || ("ask_answer" in it.options &&
+            it.body == text && (it.options == options || (openAsk.isEmpty() && "ask_answer" in it.options &&
                 it.options - "ask_answer" == options - "ask_answer"))
         }
             ?: Pending(UUID.randomUUID().toString(), text, options)
@@ -627,13 +635,15 @@ class CompanionState(app: Application) : AndroidViewModel(app) {
                             else openAsk.text("state","answered").with("choice", answer.getValue("choice")))
                     }
                     demoReplies = emptyList()
-                    composing = ""
+                    if (!fromCard) {
+                        composing = ""
+                        clearDraft()
+                    }
                     if (edit != null) {
                         lines = lines.filterNot { it.turn == edit.turn }
                         demoFiles.remove(edit.turn)
                     }
                     if (file != null) demoFiles[entry.id] = file
-                    clearDraft()
                     lines = lines + outgoing(entry.id, entry.id, (lines.lastOrNull()?.seq ?: 0)+1)
                     accepted(entry.id)
                     delay(550)
@@ -645,9 +655,15 @@ class CompanionState(app: Application) : AndroidViewModel(app) {
                     lines = lines + Line("a" + entry.id, entry.id, lines.last().seq+1, false, reply, 1, "这条回复来自本机演示。")
                 } else {
                     val receipt = gate.post(entry.id, text, entry.options)
+                    val sentAnswer = entry.options.obj("ask_answer")
+                    if (sentAnswer.isNotEmpty() && openAsk.str("ask_id") == sentAnswer.str("ask_id")) {
+                        updateCard(openAsk.text("state","answered").with("choice",sentAnswer.getValue("choice")))
+                    }
                     accepted(receipt.str("turn_id"))
-                    if (composing == original) composing = ""
-                    clearDraft()
+                    if (!fromCard) {
+                        if (composing == original) composing = ""
+                        clearDraft()
+                    }
                     if (edit != null) lines = lines.filterNot { it.turn == edit.turn }
                     val turn = receipt.str("turn_id")
                     if (lines.none { it.turn == turn && !it.mine } && workingTurn.isBlank()) {

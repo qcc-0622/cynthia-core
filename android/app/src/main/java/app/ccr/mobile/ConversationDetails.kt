@@ -2,8 +2,6 @@ package app.ccr.mobile
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -11,9 +9,11 @@ import kotlinx.serialization.json.*
 
 fun Obj.choiceText(index: Int) = "${'A' + index}. ${strings("options")[index]}"
 
-fun Obj.answerPayload(text: String): Obj = buildJsonObject {
+fun Obj.answerPayload(text: String): Obj =
+    answerPayload(strings("options").indices.firstOrNull { text == choiceText(it) })
+
+fun Obj.answerPayload(choice: Int?): Obj = buildJsonObject {
     put("ask_id", str("ask_id"))
-    val choice = strings("options").indices.firstOrNull { text == choiceText(it) }
     put("choice", choice?.let { JsonPrimitive(it) } ?: JsonNull)
 }
 
@@ -57,12 +57,7 @@ fun List<Obj>.upsertTool(tool: Obj): List<Obj> {
         Txt(label,13,Muted,Modifier.padding(top=5.dp))
         return
     }
-    Column(Modifier.padding(top=6.dp),verticalArrangement=Arrangement.spacedBy(5.dp)) {
-        options.indices.forEach { i ->
-            Txt(card.choiceText(i),15,Accent,Modifier.fillMaxWidth()
-                .border(1.dp,Rule,RoundedCornerShape(s.radius.dp))
-                .clickable(enabled=s.canAct) { s.choose(card,i) }.padding(11.dp))
-        }
-        TextButton(enabled=s.canAct,onClick=s::dismissAsk) { Txt("跳过这个问题",13,Muted) }
+    if (s.foldedAskId == card.str("ask_id")) {
+        Txt("继续回答",14,Accent,Modifier.clickable { s.foldedAskId = "" }.padding(vertical=8.dp))
     }
 }

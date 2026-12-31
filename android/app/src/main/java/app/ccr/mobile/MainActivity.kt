@@ -128,6 +128,7 @@ val LocalArt = staticCompositionLocalOf<ImageBitmap> { error("No art") }
 class Chrome {
     var top by mutableStateOf(0.dp)
     var bottom by mutableStateOf(0.dp)
+    var questionHeight by mutableStateOf(0.dp)
 }
 val LocalChrome = staticCompositionLocalOf { Chrome() }
 
@@ -365,7 +366,10 @@ private fun AnimatedContentTransitionScope<Screen?>.stackMotion(back: Boolean, d
                         .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
                         .onSizeChanged { chrome.bottom = with(density) { it.height.toDp() } }) {
                         AnimatedVisibility(s.rootPage == Screen.CHAT,
-                            enter=fadeIn(tween(190)), exit=fadeOut(tween(140))) { ChatDock(s,keyboard) }
+                            enter=fadeIn(tween(190)), exit=fadeOut(tween(140))) {
+                            if (s.showingQuestion) Spacer(Modifier.height(chrome.questionHeight + 8.dp))
+                            else ChatDock(s,keyboard)
+                        }
                         AnimatedVisibility(!keyboard,
                             enter=expandVertically(tween(195))+fadeIn(tween(160)),
                             exit=shrinkVertically(tween(150))+fadeOut(tween(110))) { Tabs(s) }
@@ -477,7 +481,10 @@ private fun AnimatedContentTransitionScope<Screen?>.stackMotion(back: Boolean, d
                 if (!s.ready) return@Box
                 key(s.session) {
                     val keyboard = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
-                    Pages(s,keyboard)
+                    Box(if (s.showingQuestion) Modifier.clearAndSetSemantics {} else Modifier) {
+                        Pages(s,keyboard)
+                    }
+                    QuestionLayer(s,keyboard)
                     key(s.workingTurn,s.workingAttempt) { Approval(s) }
                     Notice(s, Modifier.align(Alignment.BottomCenter))
                     s.sheet?.let {

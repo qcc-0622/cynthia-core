@@ -245,15 +245,15 @@ private val dayLabel = DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日  EEEE",
         Column(Modifier.weight(1f, fill=false).padding(start=if (mine) 30.dp else 0.dp,
             end=if (mine || hasHeart || hasSummary) 0.dp else 30.dp),
             horizontalAlignment=if (mine) Alignment.End else Alignment.Start) {
-            Row(verticalAlignment=Alignment.Top) {
-                val decorated = Modifier.clip(shape).background(bubbleFill(if (mine) Blush else Card))
-                    .then(if (!mine) Modifier.border(1.dp, Rule, shape) else Modifier)
-                val tap = if (onActions == null) Modifier else Modifier.clickable(
-                    onClickLabel=if (actionsOpen) "收起消息操作" else "展开消息操作"
-                ) { onActions(!actionsOpen) }
+            val decorated = Modifier.clip(shape).background(bubbleFill(if (mine) Blush else Card))
+                .then(if (!mine) Modifier.border(1.dp, Rule, shape) else Modifier)
+            val tap = if (onActions == null) Modifier else Modifier.clickable(
+                onClickLabel=if (actionsOpen) "收起消息操作" else "展开消息操作"
+            ) { onActions(!actionsOpen) }
+            Row(decorated.then(tap), verticalAlignment=Alignment.Top) {
                 // Keep the selection container in place as the toolbar opens and closes.
-                Column(Modifier.weight(1f,fill=false).then(decorated).then(tap)
-                    .padding(horizontal=11.dp,vertical=5.dp)) {
+                Column(Modifier.weight(1f,fill=false)
+                    .padding(start=11.dp, top=5.dp, bottom=5.dp, end=if (hasHeart || hasSummary) 2.dp else 11.dp)) {
                     if (line.quote.isNotEmpty()) {
                         val deleted = if (line.quote.yes("source_deleted")) "原消息已删除 · " else ""
                         Txt("↳  " + deleted + line.quote.str("text"),13,Muted,lines=3)
@@ -270,9 +270,7 @@ private val dayLabel = DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日  EEEE",
                     }
                 }
                 if (hasSummary || hasHeart) {
-                    // Anchor to the first line even when the reply wraps. The offset uses
-                    // only the trailing bubble padding, leaving the text selectable.
-                    Row(Modifier.offset(x=(-10).dp,y=(-6).dp)) {
+                    Row(Modifier.padding(end=3.dp)) {
                         if (hasSummary) NoteMark(NoteKind.Summary,open,toggle)
                         if (hasHeart) NoteMark(NoteKind.Heart,heartOpen,flipHeart)
                     }

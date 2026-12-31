@@ -54,13 +54,13 @@ private fun outline(kind: NoteKind) = Path().apply {
     val ink = Accent
     val path = remember(kind) { outline(kind) }
     val label = (if (open) "收起" else "展开") + kind.action
-    Canvas(Modifier.size(28.dp,30.dp)
+    Canvas(Modifier.size(26.dp,30.dp)
         .clickable(interactionSource=source, indication=null, onClickLabel=label,
             role=Role.Button, onClick=toggle)
         .semantics {
             contentDescription = kind.heading
             stateDescription = if (open) "已展开" else "已收起"
-        }.padding(start=7.dp,end=7.dp,top=2.dp,bottom=14.dp)) {
+        }.padding(start=6.dp,end=6.dp,top=6.dp,bottom=10.dp)) {
         val t = progress
         val pulse = sin(t * Math.PI).toFloat()
         val factor = size.minDimension / 24f * press * (1f + .16f * pulse)

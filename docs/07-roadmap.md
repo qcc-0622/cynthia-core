@@ -298,3 +298,13 @@ Core v7 完整测试连续两次各 118 项通过，格式检查 2 项通过。�
 - 轻触任一气泡展开操作栏，同一时间只选中一条消息。操作栏展开和收起分别用 190 ms、150 ms。右上角的星标和心形只开合各自的内容。较长的心声随动画帧调整滚动位置，展开后保留原消息与起始段落。
 - Android 14 Robolectric 覆盖小屏大字号和 420 × 933 dp。检查复制正文不含心声、取消删除不改变历史、气泡间切换、展开思考与心声、长内容开头可见、折叠后消息回位和图片转场。运行 `./gradlew :app:testDebugUnitTest --tests '*ScreenTest' --tests '*MotionTest'`。截图在 `app/build/reports/screens`，查看 CHAT、BUBBLE_ACTIONS、ACTIONS_CLOSED 和 BOTH。
 - 运行 `python -B -m unittest discover -v`，260 项通过。运行 `./gradlew :app:assemblePreview`，预览包为 0.9.1（12）。用 apksigner 和 aapt 确认与 0.9.0 预览版证书和权限声明相同。尚未在真机验证触控体验与流畅度。
+
+## 0.9.2 提问卡片
+
+基线为 `322fffd`。仅更新 Android，继续使用 0.9.0 的 `open_ask`、`ask_answer` 和 `dismiss`。没有数据库迁移。
+
+- 提问卡片在底栏上方淡入并上移。选项支持换行，问题和选项可以一起滚动，自填框保留在卡片底部。点 × 跳过，点背景或按返回键可以收起后继续回答。草稿仅暂存在当前界面内存中。
+- 点选项按索引发送，自填即使与选项完全相同也按自由文本发送。两种方式都不携带聊天框的引用、附件或编辑目标。气泡右上角的思考摘要和心声共用气泡边框，两个角标各自可点。
+- 运行 `python -B -m unittest discover -v`，260 项通过。Android 目录运行 `./gradlew :app:testDebugUnitTest`，21 项常规测试通过。另用 `python -B android/check_loopback.py` 启动隔离服务，单独运行回环测试通过。
+- Robolectric 使用 Android 14，检查 320 × 640 dp 和 420 × 933 dp 两种尺寸，截图见 `app/build/reports/screens` 下的 ASK、ASK_COMPACT、CHAT 和 BOTH。覆盖长选项换行、暂存后继续、自填与点选、跳过、原草稿保留和角标边界。
+- 运行 `./gradlew :app:assemblePreview`，用 apksigner 和 aapt 确认版本 0.9.2（13），签名证书和权限声明与 0.9.1 预览包一致。未在真机上验证输入法、返回手势和动画。未连接正式服务。
