@@ -12,7 +12,7 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import Field
 
 from cynthia.gateway import Receipt
-from cynthia.tools import Identifier, NAMES, NOTE, SCHEMAS, Result, Strict, ToolCall, ToolRequest, revision, risk
+from cynthia.tools import ASK, Identifier, NAMES, NOTE, SCHEMAS, Result, Strict, ToolCall, ToolRequest, revision, risk
 from .ledger import Ledger
 from .mcp import ReadDenied
 from .providers import StreamProvider
@@ -38,7 +38,7 @@ class Use(Strict):
     type: Literal["tool_use"]
     id: Identifier
     name: str
-    input: dict[str, str]
+    input: dict[str, str | list[str]]
 
 
 class Output(Strict):
@@ -72,7 +72,8 @@ class Inference(Strict):
             raise HTTPException(409)
         if self.toolset_revision != revision(self.tool_names):
             raise HTTPException(409)
-        if self.tool_names and (self.purpose != "chat" or not set(self.tool_names) <= tools
+        # Core answers its own question card; it is never part of the Gateway catalog.
+        if self.tool_names and (self.purpose != "chat" or not set(self.tool_names) - {ASK} <= tools
                                 or self.tool_names != sorted(set(self.tool_names))):
             raise HTTPException(403)
         if self.max_output_tokens > {"chat": 2048, "summary": 768, "mood": 384, "outreach": 160, "draft": 256}[self.purpose]:
@@ -174,7 +175,7 @@ def create_gateway(path, *, token, models, infer, readers=None, mcp=None, summar
         step = body.check(models, await available() if body.tool_names else set())
         payload = body.model_dump()
         try:
-            epochs = mcp.epochs(body.tool_names) if mcp is not None else {}
+            epochs = mcp.epochs([n for n in body.tool_names if n != ASK]) if mcp is not None else {}
         except ReadDenied:
             raise HTTPException(403) from None
         prior = await asyncio.to_thread(ledger.admit, payload, step, epochs)

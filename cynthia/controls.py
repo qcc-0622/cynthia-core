@@ -148,7 +148,7 @@ def view(store, services, update=None):
     from .store import Conflict
     with store._transaction(write=update is not None) as db:
         if update:
-            if not set(update.settings.disabled_tools) <= set(services.tools if services else ()):
+            if not set(update.settings.disabled_tools) <= set(services.configured_tools if services else ()):
                 raise ValueError("Tool outside configured scope")
             changed = db.execute("""UPDATE owner_controls SET settings=?, revision=revision+1
                                      WHERE revision=?""", (update.settings.model_dump_json(),update.revision))

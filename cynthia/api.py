@@ -7,15 +7,15 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from . import controls, delivery, initiative, media, tools
+from . import asks, controls, delivery, initiative, media, profile, quotes, tools
 from .telegram import Telegram
 from .integration import Services
 from .life import InvalidOutreach, SettingsChanged, SettingsUpdate, UnknownModel
@@ -24,6 +24,7 @@ from .runtime import Model, Runtime, mock_model
 from .store import Conflict, CursorExpired, InvalidCursor, NotFound, StaleTurn, Store
 
 MAX_SEQ = 2**63 - 1
+SERVER_VERSION = "0.9.0"
 bearer = HTTPBearer(auto_error=False)
 
 
@@ -34,6 +35,16 @@ class Message(BaseModel):
     attachment: media.Attachment | None = None
     replace: media.Replacement | None = None
     reply_to: str | None = Field(default=None, min_length=1, max_length=128)
+    quote: quotes.Quote | None = None
+    ask_answer: asks.Answer | None = None
+
+    @model_validator(mode="after")
+    def consistent_quote(self):
+        if self.ask_answer and self.replace:
+            raise ValueError("An answer cannot edit an earlier message")
+        if self.quote and self.reply_to is not None and self.reply_to != self.quote.source_message_id:
+            raise ValueError("reply_to differs from the quoted message")
+        return self
 
     @field_validator("client_message_id", "content", "reply_to")
     @classmethod
@@ -82,6 +93,28 @@ class Unauthorized(Exception):
     pass
 
 
+class ApiError(Exception):
+    """A documented error code with its HTTP status."""
+
+    def __init__(self, status: int, code: str, retryable: bool = False):
+        super().__init__(code)
+        self.status, self.code, self.retryable = status, code, retryable
+
+
+async def read_body(request: Request, limit: int, code: str) -> bytes:
+    # Bound chunked uploads before decoding anything.
+    raw = bytearray()
+    async for chunk in request.stream():
+        if len(raw) + len(chunk) > limit:
+            raise ApiError(413, code)
+        raw.extend(chunk)
+    return bytes(raw)
+
+
+def media_type(request: Request) -> str:
+    return request.headers.get("content-type", "").partition(";")[0].strip().lower()
+
+
 def sse(event: str, data: dict, event_id: int | None = None) -> str:
     prefix = "" if event_id is None else f"id: {event_id}\n"
     payload = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
@@ -93,7 +126,12 @@ async def stream(runtime: Runtime, cursor: int, page: tuple[list, str | None],
     """Replay durable changes; deltas are disposable and never move the cursor."""
     last_attempt = None
     part = 0
+    quoted = False
+    seen_profile = getattr(runtime, "profile_revision", 0)
     while True:
+        if getattr(runtime, "profile_revision", 0) != seen_profile:
+            seen_profile = getattr(runtime, "profile_revision", 0)
+            yield sse("profile.updated", {"revision": seen_profile})
         batch, live_attempt = page
         if batch:
             for row in batch:
@@ -106,7 +144,11 @@ async def stream(runtime: Runtime, cursor: int, page: tuple[list, str | None],
                 turn_id = runtime.active[0]
                 attempt = runtime.attempt
                 if attempt != last_attempt:
-                    last_attempt, part = attempt, 0
+                    last_attempt, part, quoted = attempt, 0, False
+                quote = getattr(runtime, "quote", None)
+                if not quoted and quote and quote["attempt_id"] == attempt:
+                    quoted = True
+                    yield sse("quote", quote)
                 preview = runtime.preview
                 for index in range(part, len(preview)):
                     if runtime.attempt != attempt:
@@ -149,6 +191,7 @@ def create_app(db_path: Path, bindings: dict[str, str], *, model: Model | None =
     db_path = Path(db_path).resolve()
     store = Store(db_path, event_retention=event_retention)
     store.life.capture = life_binding is not None
+    store.ask_binding = life_binding
     if outreach is not None:
         outreach.validate(tokens, life_binding)
         store.life.adapters = outreach
@@ -228,18 +271,96 @@ def create_app(db_path: Path, bindings: dict[str, str], *, model: Model | None =
         InvalidRange: (422, "invalid_input_range"),
         InvalidCursor: (422, "invalid_cursor"),
         CursorExpired: (410, "cursor_expired"),
+        profile.ProfileChanged: (409, "profile_changed"),
+        profile.InvalidImage: (422, "invalid_image"),
+        quotes.QuoteMismatch: (422, "quote_mismatch"),
+        asks.AskClosed: (409, "ask_closed"),
+        asks.InvalidChoice: (422, "invalid_input"),
+        ApiError: None,
     }
 
     async def on_error(request: Request, exc: Exception):
-        status, code = errors[type(exc)]
+        if isinstance(exc, ApiError):
+            status, code, retryable = exc.status, exc.code, exc.retryable
+        else:
+            (status, code), retryable = errors[type(exc)], False
         return JSONResponse(
-            {"code": code, "retryable": False, "trace_id": uuid.uuid4().hex},
+            {"code": code, "retryable": retryable, "trace_id": uuid.uuid4().hex},
             status_code=status,
             headers={"WWW-Authenticate": "Bearer"} if status == 401 else None,
         )
 
     for error in errors:
         app.add_exception_handler(error, on_error)
+
+    def owner_device(device=Depends(binding)):
+        if life_binding is not None and device != life_binding:
+            raise HTTPException(403)
+        return device
+
+    def features():
+        return {"profile": True, "quote_v2": True, "assistant_quote": True, "tool_activity": True,
+                "ask_user": bool(services and services.ask_user), "transcribe": False}
+
+    @app.get("/v1/bootstrap")
+    def bootstrap(response: Response, _=Depends(binding)):
+        response.headers["Cache-Control"] = "no-store"
+        return {"server_version": SERVER_VERSION, "features": features(), "profile": store.profile(),
+                "transcribe": None}
+
+    @app.get("/v1/profile")
+    def read_profile(response: Response, _=Depends(binding)):
+        response.headers["Cache-Control"] = "no-store"
+        return store.profile()
+
+    def profile_changed(result, changed=True):
+        runtime = app.state.runtime
+        if changed:
+            runtime.profile_revision = result["revision"]
+            runtime.notify()
+        return result
+
+    @app.put("/v1/profile")
+    async def write_profile(body: profile.Update, _=Depends(owner_device)):
+        before = store.profile()["revision"]
+        result = await app.state.runtime.write(store.update_profile, body)
+        return profile_changed(result, result["revision"] != before)
+
+    @app.put("/v1/profile/{role}/avatar")
+    async def upload_avatar(role: Literal["assistant", "user"], request: Request, _=Depends(owner_device)):
+        mime = media_type(request)
+        if mime not in profile.IMAGE_TYPES:
+            raise ApiError(415, "unsupported_image_type")
+        raw = await read_body(request, profile.MAX_UPLOAD, "image_too_large")
+        jpeg, size = await asyncio.to_thread(profile.normalize_avatar, raw, mime)
+        result, changed = await app.state.runtime.write(store.set_avatar, role, jpeg, size)
+        return profile_changed(result, changed)
+
+    @app.delete("/v1/profile/{role}/avatar")
+    async def delete_avatar(role: Literal["assistant", "user"], _=Depends(owner_device)):
+        result, changed = await app.state.runtime.write(store.set_avatar, role)
+        return profile_changed(result, changed)
+
+    @app.get("/v1/profile/{role}/avatar")
+    def read_avatar(role: Literal["assistant", "user"], request: Request, _=Depends(binding)):
+        item = store.avatar(role)
+        if item is None:
+            raise NotFound
+        data, version = item
+        tag = f'"a{version}"'
+        headers = {"ETag": tag, "Cache-Control": "private, max-age=31536000, immutable"}
+        if request.headers.get("if-none-match") == tag:
+            return Response(status_code=304, headers=headers)
+        return Response(data, media_type="image/jpeg", headers=headers)
+
+    @app.post("/v1/asks/{ask_id}/dismiss")
+    async def dismiss_ask(ask_id: str, _=Depends(owner_device)):
+        if len(ask_id) != 32 or any(c not in "0123456789abcdef" for c in ask_id):
+            raise NotFound
+        runtime = app.state.runtime
+        result = await runtime.write(store.dismiss_ask, ask_id)
+        runtime.notify()
+        return result
 
     @app.post("/v1/messages")
     async def submit(request: Request, response: Response, device: str = Depends(binding)):
@@ -255,8 +376,12 @@ def create_app(db_path: Path, bindings: dict[str, str], *, model: Model | None =
             raise RequestValidationError([]) from None
         if message.client_message_id.startswith(("telegram:", "qq:", "wechat:")):
             raise RequestValidationError([])
+        options = {"quote": message.quote} if "quote" in message.model_fields_set or not message.replace else {}
+        if message.ask_answer:
+            options["ask_answer"] = message.ask_answer
         receipt, created = await app.state.runtime.submit(
-            device, message.client_message_id, message.content, message.reply_to, message.attachment, message.replace
+            device, message.client_message_id, message.content, message.reply_to, message.attachment, message.replace,
+            **options
         )
         if created:
             response.status_code = 202
@@ -419,15 +544,16 @@ def create_app(db_path: Path, bindings: dict[str, str], *, model: Model | None =
 
         @app.get("/v1/controls/tools")
         async def catalog(_=Depends(owner)):
-            configured = services.tools if services else ()
+            configured = services.configured_tools if services else ()
             allowed = await asyncio.to_thread(store.permitted_tools, configured)
             online = []
             if configured:
                 try:
                     async with asyncio.timeout(3):
-                        online = await services.gateway.available_tools(configured)
+                        online = await services.gateway.available_tools(services.tools)
                 except TimeoutError:
                     pass
+            online = [*online, *([tools.ASK] if tools.ASK in configured else [])]
             return {"tools": [dict(name=name, enabled=name in allowed, available=name in online,
                                    risk=tools.risk(name)) for name in configured],
                     "approval": bool(services and services.approval_binding==life_binding)}

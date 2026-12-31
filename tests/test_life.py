@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from cynthia.api import create_app
 from cynthia.life import Policy, SettingsUpdate, TZ
 from cynthia.mood import Mood, project
-from cynthia.store import Store
+from cynthia.store import LATEST, Store
 from tests.test_api import BINDINGS, PHONE, TELEGRAM
 
 
@@ -172,7 +172,7 @@ class LifeTests(unittest.TestCase):
                          "DROP TABLE followups; DROP TABLE contact_drafts; DROP TABLE contact_reviews; DROP TABLE mood_jobs; DROP TABLE life; DROP TABLE mood_contacts; DROP TABLE life_checks;"
                          "PRAGMA user_version=7;")
         self.open_store()
-        self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 17)
+        self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], LATEST)
         self.configure(mood_enabled=True)
         self.assertIsNone(self.life.mood()["current"])
         self.assertEqual(self.db.snapshot(), before)
