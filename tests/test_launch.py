@@ -6,7 +6,7 @@ from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from cynthia.store import Store
+from cynthia.store import LATEST, Store
 from gateway_lab.launch import Settings
 from gateway_lab.ledger import Ledger
 from gateway_lab.snapshot import copy_pair
@@ -60,7 +60,7 @@ class Deployment(unittest.TestCase):
         for _ in range(2):
             self.store.initialize(mode="integration")
         with self.store._transaction() as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0],17)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0],LATEST)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM deliveries").fetchone()[0],1)
             self.assertFalse(db.execute("PRAGMA foreign_key_check").fetchall())
 

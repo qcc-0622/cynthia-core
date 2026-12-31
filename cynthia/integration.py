@@ -12,7 +12,8 @@ from .context import ContextOverflow, Pair, Window, excerpts, snippet
 from .gateway import Gateway
 from .ombre import Ombre
 from .privacy import sensitive
-from .tools import NOTE, SCHEMAS, revision
+from .quotes import GUIDANCE, GUIDE_FROM, strip_tags
+from .tools import ASK, NOTE, SCHEMAS, revision
 
 
 def _block(text):
@@ -93,6 +94,11 @@ class Services:
     draft_models: tuple[str, ...] = ()
     background_costs: tuple[Ceiling, ...] = ()
     balance_ok: Callable[[str], bool] | None = None
+    ask_user: bool = False
+
+    @property
+    def configured_tools(self) -> tuple[str, ...]:
+        return (*self.tools, ASK) if self.ask_user else self.tools
 
     def __post_init__(self):
         for names in (self.mood_models, self.outreach_models, self.draft_models):
@@ -110,7 +116,7 @@ class Services:
             raise ValueError("Missing persona or model reference")
         if not math.isfinite(self.recall_timeout) or self.recall_timeout <= 0:
             raise ValueError("Invalid recall timeout")
-        if (not isinstance(self.tools, tuple) or not set(self.tools).issubset(SCHEMAS)
+        if (not isinstance(self.tools, tuple) or not set(self.tools).issubset(SCHEMAS) or ASK in self.tools
                 or len(set(self.tools)) != len(self.tools)):
             raise ValueError("Invalid tool selection")
         if NOTE in self.tools and (not self.approval_binding or not self.gateway.approval_token):
@@ -133,9 +139,13 @@ class Services:
 
     def _chat(self, job, recent, notes=(), memory=""):
         raw = [m for pair in recent for m in pair.messages()] + [job["messages"][-1]]
-        messages = [{"role": m["role"], "content": [_block(m["content"])]} for m in raw]
+        messages = [{"role": m["role"], "content": [_block(
+            strip_tags(m["content"]) if m["role"] == "assistant" else m["content"])]} for m in raw]
         if job.get("extras"):
             messages[-1]["content"][:0] = job["extras"]
+        if len(job["messages"][-1]["content"]) >= GUIDE_FROM:
+            # Outside the cached system prefix, and only where a quote can help.
+            messages[-1]["content"].insert(0, _block(GUIDANCE))
         if memory:
             messages[-1]["content"].insert(0, _block(f"【Ombre 参考资料】\n{memory}\n【当前消息】\n"))
         if notes:

@@ -68,6 +68,7 @@ class Settings(Strict):
     ceilings: list[Ceiling] = Field(default_factory=list)
     tools: list[Grant] = Field(default_factory=list)
     include_portrait: bool = False
+    ask_user: bool = True
     ccr_delivery: bool = False
     qq: Account | None = None
     wechat: Account | None = None
@@ -187,7 +188,7 @@ async def services_for(stack,cfg,*,model_transport=None,brain_transport=None):
     return Services(Gateway(inference),Ombre(brain),persona,cfg.chat,export_delay=None,recall_timeout=8,
                     mood_models=tuple(cfg.mood),draft_models=tuple(cfg.draft),outreach_models=tuple(cfg.outreach),
                     summary=summary,background_costs=tuple(cfg.ceilings),balance_ok=cached_balance_ok,
-                    tools=tuple(tool.name for tool in cfg.tools)), reads
+                    tools=tuple(tool.name for tool in cfg.tools), ask_user=cfg.ask_user), reads
 
 
 def build(host,cfg,*,model_transport=None,brain_transport=None):

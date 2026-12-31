@@ -61,16 +61,41 @@ class Attachment(BaseModel):
 
 
 def decorate(db, message):
+    from . import quotes
+    quote = quotes.load(db, message["id"], message["version"]) if not message.get("deleted") else None
+    if quote:
+        message["quote"] = quote
     if message["role"] == "assistant":
         row = db.execute("SELECT note FROM answer_notes WHERE turn_id=? AND version=?",
                          (message["turn_id"], message["version"])).fetchone()
         if row:
             message["thinking_summary"] = row[0]
+        from . import asks
+        card = asks.for_message(db, message["id"], message["version"])
+        if card:
+            message["ask"] = card
+        used = tool_activity(db, message["turn_id"], message["version"])
+        if used:
+            message["tools"] = used
     else:
         row = db.execute("SELECT name,mime FROM attachments WHERE turn_id=?", (message["turn_id"],)).fetchone()
         if row:
             message["attachment"] = dict(row)
     return message
+
+
+def tool_activity(db, turn_id, version):
+    """Tools of the generation that produced this answer version."""
+    from . import tools
+    final = db.execute("SELECT attempt_id FROM answer_metrics WHERE turn_id=? AND version=?",
+                       (turn_id, version)).fetchone()
+    if not final:
+        return []
+    rows = db.execute(tools.ACTIVITY_SELECT + """ WHERE c.generation_id=COALESCE(
+                          (SELECT generation_id FROM tool_calls WHERE next_attempt=?
+                           OR (attempt_id=? AND name='core.ask_user')), ?) ORDER BY c.seq""",
+                      (final[0], final[0], final[0])).fetchall()
+    return [{k: v for k, v in tools.activity_row(row).items() if k != "started_at"} for row in rows]
 
 
 def context_blocks(db, turn_id):
@@ -84,9 +109,16 @@ def context_blocks(db, turn_id):
                               ORDER BY seq DESC LIMIT 1""", (turn_id,turn_id,turn_id)).fetchone()
     if proactive:
         blocks.append({"type":"text","text":"【你刚发出的主动消息】\n"+proactive[0]})
-    quote = db.execute("""SELECT q.content FROM messages m JOIN messages q ON q.id=m.reply_to
+    from . import asks, quotes
+    card = asks.prompt_block(db, turn_id)
+    if card:
+        blocks.append({"type": "text", "text": card})
+    sentence = quotes.prompt_block(db, turn_id)
+    quote = None if sentence else db.execute("""SELECT q.content FROM messages m JOIN messages q ON q.id=m.reply_to
                            WHERE m.role='user' AND m.turn_id=? AND q.deleted=0""", (turn_id,)).fetchone()
-    if quote:
+    if sentence:
+        blocks.append({"type": "text", "text": sentence})
+    elif quote:
         blocks.append({"type": "text", "text": "【引用，仅作参考】\n" + quote[0][:2048]})
     file = db.execute("SELECT mime,data FROM attachments WHERE turn_id=?", (turn_id,)).fetchone()
     if file:
