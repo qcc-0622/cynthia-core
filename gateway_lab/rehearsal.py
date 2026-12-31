@@ -112,17 +112,20 @@ def model(request):
                           text="data: "+json.dumps(frame)+"\n\ndata: [DONE]\n\n")
 
 
-async def exercise(root, allowed):
-    from gateway import main, db, settings, upstream
+async def exercise(root, allowed, trial=False):
+    from gateway import db, settings, upstream
 
     async def disabled():
         pass
 
     async with AsyncExitStack() as stack:
-        for target in ("gateway.main.keepalive_loop", "gateway.main.balance_monitor_loop",
-                       "gateway.main.price_sync_loop", "gateway.services.balance_guard.balance_watch_loop",
-                       "gateway.services.reprice.reprice_now"):
-            stack.enter_context(patch(target, disabled))
+        if trial:
+            os.environ["LUNE_COMPANION_ONLY"] = "1"
+        else:
+            for target in ("gateway.main.keepalive_loop", "gateway.main.balance_monitor_loop",
+                           "gateway.main.price_sync_loop", "gateway.services.balance_guard.balance_watch_loop",
+                           "gateway.services.reprice.reprice_now"):
+                stack.enter_context(patch(target, disabled))
         stack.push_async_callback(db.close_db)
         for name in (db.DB_PATH, upstream.UPSTREAMS_FILE, settings._SETTINGS_FILE):
             require(Path(name).resolve().is_relative_to(root), "Gateway storage escaped rehearsal")
@@ -152,7 +155,7 @@ async def exercise(root, allowed):
             client.headers["Authorization"] = "Bearer "+phone
             response = await client.post("messages", json={"client_message_id":"one", "content":"周末去哪？"})
             tid = response.raise_for_status().json()["turn_id"]
-            store = main.app.state.companion.state.runtime.store
+            store = app.routes[-1].app.state.companion.state.runtime.store
             async with asyncio.timeout(15):
                 while store.turn(tid)["state"] in ("queued","running"):
                     await asyncio.sleep(.05)
@@ -177,7 +180,9 @@ async def exercise(root, allowed):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("gateway", type=Path, help="trusted Gateway checkout, Python sources only")
-    source = parser.parse_args().gateway.resolve(strict=True)
+    parser.add_argument("--companion-only", action="store_true")
+    args = parser.parse_args()
+    source = args.gateway.resolve(strict=True)
     os.umask(0o077)
     old = Path.cwd()
     allowed = set()
@@ -186,7 +191,7 @@ def main():
         work = Path(tmp).resolve()
         try:
             prepare(source, work/"host", allowed)
-            asyncio.run(exercise(work, allowed))
+            asyncio.run(exercise(work, allowed, trial=args.companion_only))
         finally:
             os.chdir(old)
     rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024

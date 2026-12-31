@@ -1,4 +1,8 @@
-# Lune 0.8.0 · 东京服务器适配
+# Lune · 东京服务器适配
+
+手机 0.9.4 连接试用服务请按[东京 Agent 执行单](TRIAL.md)操作。它只运行 Lune，使用独立数据目录，旧网关保持在线。下文记录完整网关的历史演练与切换方案，不能和试用单元混用。
+
+## 0.8.0 完整网关
 
 此文档对应服务端 0.8.0。可配合 [Lune Android 0.8.2](../../android/README.md) 使用。原网关为 systemd + Python 3.10，Ombre 运行在 Docker。候选版本使用独立的 Python 3.12 虚拟环境，Gateway 与 Core 同一进程、一个 worker。请保留原系统 Python、原网关目录和原有启动单元。
 

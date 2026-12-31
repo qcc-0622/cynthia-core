@@ -1,0 +1,41 @@
+[Unit]
+Description=Lune private phone trial, independent of legacy gateway workers
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=120
+StartLimitBurst=2
+
+[Service]
+Type=simple
+User=lune-trial
+Group=lune-trial
+UMask=0077
+WorkingDirectory=/opt/lune-trial/host
+StateDirectory=lune-trial
+StateDirectoryMode=0700
+Environment=PYTHONPATH=/opt/lune-trial/core PYTHONUTF8=1
+Environment=CYNTHIA_CONFIG=/etc/lune-trial/config.json LUNE_COMPANION_ONLY=1 LUNE_PORT=18765
+ExecStart=/opt/lune-trial/venv/bin/python -sB -m gateway_lab.systemd_entry
+TimeoutStopSec=60
+Restart=on-failure
+RestartSec=10
+ProtectSystem=strict
+ReadWritePaths=/opt/lune-trial/host/data
+ReadOnlyPaths=/opt/lune-trial/host/data/upstreams.json /opt/lune-trial/host/data/settings.json
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+MemoryHigh=192M
+MemoryMax=320M
+CPUQuota=100%
+TasksMax=64
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

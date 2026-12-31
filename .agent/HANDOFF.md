@@ -21,6 +21,7 @@
 | 0.9.2 提问卡片 | Codex · lune-0.9-integration | 322fffd | Android 聊天、思考、提问、发送、版本与测试文档 | 沿用 0.9 提问协议 | cbc4157，气泡内角标、选项、自填、跳过和草稿隔离通过，待真机验证 |
 | 0.9.3 气泡角标 | Codex · lune-0.9-integration | cbc4157 | Chat、Notes、QuestionCard、Android 版本、测试与文档 | 沿用 0.9 协议 | 060bbae，单、双角标位置、边缘点击、弹窗背景与正文宽度通过，待真机验证 |
 | 0.9.4 聊天工具 | Codex · lune-0.9-integration | 060bbae | Core 工具详情、模型协议、Android 聊天工具与模拟、测试与文档 | 先增加可选 tool_details，再接入手机 | 模型提问、权限、实时进度和折叠详情通过，待真机验证 |
+| 东京并行试用 | Codex · lune-0.9-integration | 0d970a5 | systemd、试用配置生成器、验收与说明 | Gateway 436af11 | [交给东京 Agent](../deploy/systemd/TRIAL.md)，本地模拟通过，线上未执行 |
 
 ## 可并行的下一轮验收
 

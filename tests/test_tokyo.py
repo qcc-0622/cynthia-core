@@ -63,6 +63,15 @@ class LocalTransport(unittest.IsolatedAsyncioTestCase):
                 preflight(cfg, root, state, env | update)
         with self.assertRaises(ValueError):
             preflight(cfg, root, root/"data", env)
+        trial = env | {"LUNE_COMPANION_ONLY":"1"}
+        self.assertEqual(preflight(cfg, root, state, trial), 18765)
+        with self.assertRaises(ValueError):
+            preflight(cfg, root, state, env | {"LUNE_COMPANION_ONLY":"true"})
+        with self.assertRaises(ValueError):
+            preflight(cfg.model_copy(update={"ccr_delivery":True}), root, state, trial)
+        (root/"data/gateway.db").symlink_to(work/"other.sqlite")
+        with self.assertRaises(ValueError):
+            preflight(cfg, root, state, trial)
         (root/".env").touch()
         with self.assertRaises(ValueError):
             preflight(cfg,root,state,env)

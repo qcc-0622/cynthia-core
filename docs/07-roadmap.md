@@ -328,3 +328,9 @@ Core v7 完整测试连续两次各 118 项通过，格式检查 2 项通过。�
 - `python -B android/check_loopback.py` 启动两个独立的本机临时服务。第二条用例通过 Android 网络层读取天气调用、提问事件、卡片和天气详情，发送“B. 蓝色”后在模拟网关的下一次模型请求里校验选择。没有调用正式模型、MCP、Ombre 或付费服务。
 - Android 14 模拟截图在 `app/build/reports/screens` 的 TOOLS_LIVE、TOOLS_CLOSED、TOOLS_STEPS 和 TOOLS_RESULT。采用逐帧绘制检查过渡和点击。尚未在 vivo 真机检查触控、断网切换或动画流畅度。
 - 运行 `python -B -m unittest discover -v`，263 项通过。Android 运行 `./gradlew :app:testDebugUnitTest`，24 项常规测试通过，跳过的 2 项回环测试用上述命令单独运行通过。运行 `./gradlew :app:assemblePreview`，用 apksigner 和 aapt 核对版本 0.9.4（15），签名证书和权限声明与 0.9.3 预览包一致。
+
+## 东京并行试用交付
+
+- 基线 `0d970a5`，参见[东京 Agent 执行单](../deploy/systemd/TRIAL.md)。试用单元沿用 Core 0.9.1 和 Android 0.9.4，固定 Gateway 436af11 的 Python 模块，使用单独的上游与定价快照。没有接管线上服务。原网关的调度器、管理 API、模型代理和自动化任务不会在试用进程中启动。
+- 运行 `python -B -m unittest discover -v`，263 项通过。按锁文件配置的 Python 3.12 使用临时目录执行 `python -sB -m gateway_lab.rehearsal --companion-only ../cynthia-gataway`，模拟上游和记忆、SSE、用量和备份恢复通过。完整网关演练也通过。
+- `python -sB -m tests.check_systemd ../cynthia-gataway` 验证两种入口的实际进程、鉴权、重启和试用分组配置。禁止试用进程导入 gateway.main。用 `tests.check_nginx` 验证反代路径、凭证转发和逐帧 SSE。仅在临时用户级单元替换解释器路径检查语法，东京机器还需验证实际 systemd、TLS、真实模型与设备。
