@@ -334,3 +334,10 @@ Core v7 完整测试连续两次各 118 项通过，格式检查 2 项通过。�
 - 基线 `0d970a5`，参见[东京 Agent 执行单](../deploy/systemd/TRIAL.md)。试用单元沿用 Core 0.9.1 和 Android 0.9.4，固定 Gateway 436af11 的 Python 模块，使用单独的上游与定价快照。没有接管线上服务。原网关的调度器、管理 API、模型代理和自动化任务不会在试用进程中启动。
 - 运行 `python -B -m unittest discover -v`，263 项通过。按锁文件配置的 Python 3.12 使用临时目录执行 `python -sB -m gateway_lab.rehearsal --companion-only ../cynthia-gataway`，模拟上游和记忆、SSE、用量和备份恢复通过。完整网关演练也通过。
 - `python -sB -m tests.check_systemd ../cynthia-gataway` 验证两种入口的实际进程、鉴权、重启和试用分组配置。禁止试用进程导入 gateway.main。用 `tests.check_nginx` 验证反代路径、凭证转发和逐帧 SSE。仅在临时用户级单元替换解释器路径检查语法，东京机器还需验证实际 systemd、TLS、真实模型与设备。
+
+## 原网关转发与试用升级
+
+基线 `0dab1e8`，手机 0.9.4 沿用。运行 `python -B -m unittest discover -v`，270 项通过。在独立 Python 3.12 环境运行以下两项，未接触生产数据、真实记忆、模型或手机。
+
+- `python -sB -m tests.check_relay_boot` 启动模拟网关和实际转发服务进程，验证配置生成、备份、旧设备令牌、历史、两次启动和日用量。
+- `python -sB -m tests.check_relay ../cynthia-gataway` 使用 Gateway 436af11 的真实路由、预处理、摘要池和归档。合成 40 轮，已有 BP2 覆盖位置 16，首次摘要上游返回模拟 503，下一站完成，覆盖推进至 64。检查工具、系统、冻结段和最后回复上的四个缓存标记，检查分组、提问及作答、用量和召回写回钩子。模拟的是模型 HTTP 返回和记忆函数。最初收到 message_stop 即断开会触发补归档，改为读完网关响应后通过。东京 systemd、域名、实际模型回包与记忆开关另需核实。

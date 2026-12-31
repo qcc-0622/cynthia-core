@@ -13,6 +13,10 @@ from .privacy import sensitive
 from .tools import label as tools_label
 
 
+class GatewayPrivacy(Exception):
+    """The existing Gateway cannot guarantee per-request opt-out from its archive."""
+
+
 class Conflict(Exception):
     """An idempotency key was reused with a different payload."""
 
@@ -285,6 +289,32 @@ class Store:
         db.execute("UPDATE events SET message_id=? WHERE id=?", (message_id, event_id))
         return message_id
 
+    def _check_archive(self, db, *, blocked=False, reply_to=None):
+        if not self.services or not self.services.gateway_managed:
+            return
+        if blocked or db.execute("SELECT memory_paused FROM deployment").fetchone()[0]:
+            raise GatewayPrivacy
+        if reply_to and db.execute("""SELECT 1 FROM turns t JOIN messages m ON m.turn_id=t.id
+                                       WHERE m.id=? AND t.memory_disabled=1""", (reply_to,)).fetchone():
+            raise GatewayPrivacy
+
+    def gateway_history(self, turn_id):
+        # BP2 indexes positions from the start. Never silently slide the first pair.
+        with self._transaction() as db:
+            result, size = [], 0
+            for prompt, answer, seq in db.execute(
+                """SELECT u.content,a.content,a.seq FROM turns t
+                   JOIN messages u ON u.turn_id=t.id AND u.role='user'
+                   JOIN messages a ON a.turn_id=t.id AND a.role='assistant'
+                   WHERE t.ordinal<(SELECT ordinal FROM turns WHERE id=?) AND t.state='completed'
+                     AND u.deleted=0 AND a.deleted=0 AND t.memory_disabled=0 ORDER BY t.ordinal""", (turn_id,)
+            ):
+                size += len(prompt.encode()) + len(answer.encode())
+                if size > 4 * 1024 * 1024 or len(result) >= 4096:
+                    raise context.ContextOverflow
+                result.append(context.Pair(prompt, answer, seq))
+            return result
+
     def submit(self, binding: str, client_message_id: str, content: str,
                reply_to: str | None = None, attachment=None, replace=None, telegram=None, channel_input=None,
                *, quote=UNSET, ask_answer=None) -> tuple[dict, bool]:
@@ -332,6 +362,7 @@ class Store:
                     "SELECT 1 FROM messages WHERE id=? AND deleted=0", (reply_to,)
                 ).fetchone():
                     raise NotFound
+                self._check_archive(db, blocked=attachment is not None or sensitive(content), reply_to=reply_to)
                 turn_id = uuid4().hex
                 db.execute(
                     """INSERT INTO turns(id,state,memory_disabled)
@@ -476,6 +507,7 @@ class Store:
             if (turn["state"] != "completed" or turn["version"] != version
                     or latest["id"] != turn_id):
                 raise StaleTurn
+            self._check_archive(db, blocked=turn["memory_disabled"])
             attempt = uuid4().hex
             db.execute(
                 """INSERT INTO regenerations(attempt_id,turn_id,binding,request_id,base_version,state)
@@ -730,16 +762,16 @@ class Store:
                     recall_state: str = "unavailable") -> bool:
         return self.reserve_inference(turn_id, attempt_id, model_ref, recall_state) is not None
 
-    def reserve_inference(self, turn_id, attempt_id, model_ref, recall_state) -> str | None:
+    def reserve_inference(self, turn_id, attempt_id, model_ref, recall_state, *, require_archive=False) -> str | None:
         """Check for a pause mid-recall and reserve the inference in one write."""
         with self._transaction(write=True) as db:
             row = db.execute(
                 """INSERT INTO usage(turn_id,attempt_id,model_ref,recall_state)
                    SELECT id,attempt_id,?,CASE WHEN memory_disabled THEN 'unavailable' ELSE ? END
                    FROM turns
-                   WHERE id=? AND attempt_id=? AND state='running'
+                   WHERE id=? AND attempt_id=? AND state='running' AND (NOT ? OR memory_disabled=0)
                    ON CONFLICT(attempt_id) DO NOTHING RETURNING recall_state""",
-                (model_ref, recall_state, turn_id, attempt_id),
+                (model_ref, recall_state, turn_id, attempt_id, require_archive),
             ).fetchone()
             if not row:
                 return None

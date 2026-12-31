@@ -12,7 +12,7 @@ Lune 是一个个人使用的原生 Android 聊天客户端。Cynthia Core 在�
 
 ## 从哪里开始
 
-[东京真机试用部署单](deploy/systemd/TRIAL.md)适用于旧网关继续运行的场景。试用服务单独加载选定的网关模型和定价快照，连接同机 Ombre，聊天与统计独立。
+[东京 Agent 升级单](deploy/systemd/RELAY.md)将已安装的试用版切回原网关。手机地址和设备令牌不变。Core 经同机 `/v1/messages` 交给已有网关处理 BP2、摘要池、缓存、归档和 Ombre。原来的 [TRIAL](deploy/systemd/TRIAL.md) 会直接访问上游，只留作旧版参考。
 
 | 目标 | 入口 |
 | --- | --- |

@@ -12,6 +12,8 @@
 
 任意已绑定设备可读，响应带 `Cache-Control: no-store`。
 
+原网关转发部署额外返回 `features.gateway_pipeline=true`。日用量从原网关读取，标记 `source=gateway_archive`，已包含该入口归档，不能累加本地账单。原网关没有逐轮禁归档开关，受保护发送返回 `409 gateway_archive_required`，事后跳过返回 `409 archive_managed_by_gateway`。暂停仅保护之后未发出的请求。原网关不提供对应轮次的召回和投递回执，Core 保留 unavailable，不能据此推断无召回。
+
 ```json
 {
   "server_version": "0.9.1",

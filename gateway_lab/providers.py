@@ -79,7 +79,8 @@ def require(condition):
 class Stream:
     """One sequential text/tool response. Do not authorize partial argument JSON."""
 
-    def __init__(self, model):
+    def __init__(self, model, *, via_gateway=False):
+        self.via_gateway = via_gateway
         self.model = model
         self.message_id = self.stop = self.call = self.block = None
         self.fragments = []
@@ -172,6 +173,8 @@ class Stream:
             self.block = block["type"]
             if self.block == "text":
                 return block["text"]
+            if self.via_gateway and self.block in ("thinking", "redacted_thinking"):
+                return  # Never persist or display private reasoning or its signature.
             require(self.block == "tool_use" and block["input"] == {})
             self.call = (block["id"], block["name"])
         elif kind == "content_block_delta":
@@ -179,6 +182,9 @@ class Stream:
             if self.block == "text":
                 require(delta["type"] == "text_delta")
                 return delta["text"]
+            if self.via_gateway and self.block == "thinking":
+                require(delta["type"] in ("thinking_delta", "signature_delta"))
+                return
             require(self.block == "tool_use" and delta["type"] == "input_json_delta")
             self.fragments.append(delta["partial_json"])
         elif kind == "content_block_stop":
@@ -203,15 +209,16 @@ class Stream:
 
 
 class StreamProvider:
-    def __init__(self, client, *, protocol, upstream, model, price):
+    def __init__(self, client, *, protocol, upstream, model, price, gateway_route=None):
         if protocol not in ("anthropic", "openai") or not model or not upstream or not price:
             raise ValueError("Incomplete provider configuration")
+        self.gateway_route = gateway_route
         self.client, self.protocol = client, protocol
         self.upstream, self.model, self.price = upstream, model, price
 
     async def stream(self, payload):
-        state = Stream(self.model)
-        body = request_body(payload, self.protocol, self.model)
+        state = Stream(self.model, via_gateway=bool(self.gateway_route))
+        body = request_body(payload, self.protocol, self.gateway_route or self.model)
         path = "/v1/messages" if self.protocol == "anthropic" else "/v1/chat/completions"
         parse = state.anthropic if self.protocol == "anthropic" else state.openai
         parts, length = [], 0
@@ -219,6 +226,10 @@ class StreamProvider:
             require(response.status_code == 200 and response.headers.get(
                 "content-type", "").partition(";")[0].strip().lower() == "text/event-stream")
             async for event, data in _events(response):
+                if state.done:
+                    # The running Gateway archives after message_stop. Let it finish the HTTP body.
+                    require(data == b"[DONE]")
+                    continue
                 text = parse(event, data)
                 if text is not None:
                     require(isinstance(text, str))
@@ -227,7 +238,7 @@ class StreamProvider:
                     if text:
                         parts.append(text)
                         yield text
-                if state.done:
+                if state.done and not self.gateway_route:
                     break
         require(state.done)
         counts = normalize(self.protocol, state.usage)

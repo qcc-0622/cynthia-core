@@ -163,7 +163,7 @@ class Runtime:
 
         reply = QuoteFilter(job.get("quote_scope", []), self._preview, found)
         self._sink = reply.feed
-        async with asyncio.timeout(60):
+        async with asyncio.timeout(180 if self.services and self.services.gateway_managed else 60):
             if self.services:
                 sample = await self._infer(job, self.services, current["memory_disabled"])
             else:
@@ -252,6 +252,22 @@ class Runtime:
 
     async def _infer(self, job: dict, services: Services, memory_disabled: bool):
         self.last_recall = None
+        if services.gateway_managed:
+            # The original gateway both recalls and archives. Never retry via a direct model.
+            if memory_disabled or sensitive(job["messages"][-1]["content"]):
+                raise ValueError("Archived route unavailable")
+            pairs = await asyncio.to_thread(self.store.gateway_history, job["id"])
+            payload = services.gateway_payload(job, pairs)
+            if services.ask_user and await asyncio.to_thread(self.store.ask_allowed, job["id"]):
+                payload.update(tool_names=[ASK], toolset_revision=revision([ASK]))
+            reserved = await self.write(self.store.reserve_inference, job["id"], job["attempt_id"],
+                                        services.model_ref, "unavailable", require_archive=True)
+            if reserved is None:
+                raise RuntimeError("Paused or stale turn")
+            tool, sample = await self._stream_inference(services, payload, self._sink)
+            if tool is not None:
+                await self._ask(job, tool, used_memory=True)
+            return sample
         history = services.history(job)
         cached = None
         if services.summary and not memory_disabled:
@@ -420,7 +436,7 @@ class Runtime:
                             self.notify()
                     except Exception as exc:
                         log.warning("Tool audit unavailable (%s)", type(exc).__name__)
-                if self.services.ombre.receipts is not None:
+                if self.services.ombre is not None and self.services.ombre.receipts is not None:
                     for key in await asyncio.to_thread(self.store.unknown_exports):
                         try:
                             async with asyncio.timeout(5):

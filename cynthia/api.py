@@ -21,7 +21,7 @@ from .integration import Services
 from .life import InvalidOutreach, SettingsChanged, SettingsUpdate, UnknownModel
 from .outreach import Adapters
 from .runtime import Model, Runtime, mock_model
-from .store import Conflict, CursorExpired, InvalidCursor, NotFound, StaleTurn, Store
+from .store import GatewayPrivacy, Conflict, CursorExpired, InvalidCursor, NotFound, StaleTurn, Store
 
 MAX_SEQ = 2**63 - 1
 SERVER_VERSION = "0.9.1"
@@ -268,6 +268,7 @@ def create_app(db_path: Path, bindings: dict[str, str], *, model: Model | None =
         SettingsChanged: (409, "settings_changed"),
         UnknownModel: (422, "unknown_mood_model"),
         InvalidOutreach: (422, "invalid_contact_options"),
+        GatewayPrivacy: (409, "gateway_archive_required"),
         Conflict: (409, "message_conflict"),
         StaleTurn: (409, "turn_changed_or_busy"),
         NotFound: (404, "not_found"),
@@ -302,7 +303,8 @@ def create_app(db_path: Path, bindings: dict[str, str], *, model: Model | None =
         return device
 
     def features(device):
-        return {"profile": True, "quote_v2": True, "assistant_quote": True, "tool_activity": True,
+        return {**({"gateway_pipeline": True} if services and services.gateway_managed else {}),
+                "profile": True, "quote_v2": True, "assistant_quote": True, "tool_activity": True,
                 "tool_details": bool(services and device == life_binding),
                 "ask_user": bool(services and services.ask_user), "transcribe": asr is not None}
 
@@ -542,6 +544,8 @@ def create_app(db_path: Path, bindings: dict[str, str], *, model: Model | None =
         async def skip_memory(turn_id: str, device=Depends(binding)):
             if life_binding and device != life_binding:
                 raise HTTPException(403)
+            if services.gateway_managed:
+                raise ApiError(409, "archive_managed_by_gateway")
             # If already claimed, report the actual state with no promise of recall.
             changed = await app.state.runtime.write(store.skip_export, turn_id)
             activity = await asyncio.to_thread(store.activity, turn_id)

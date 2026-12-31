@@ -5,7 +5,8 @@
 ## 开工基线
 
 - **仓库**　`qcc-0622/cynthia-core`。本地集成分支 `lune-0.9-integration`，基线 `131f409`，组合 Android `384c864` 和服务端 `b39ad24` 得到 `4caabd4`。未改动 main 或远端开发分支。当前版本为 Android 0.9.4（15）和服务端 0.9.1。
-- **主路径**　Gateway 内嵌 Core，设备访问 `/api/companion/v1`。一位主人、一条私聊时间线。Lune 管设备与展示，Core 管消息、心情和主动决策，网关管上游、摘要池及工具，Ombre 独立提供长期记忆。内嵌启动默认关闭自动记忆投递。普通网关凭证仍走旧路径。
+- **东京首选**　[已安装试用版升级](../deploy/systemd/RELAY.md)只向旧网关回环端口发请求，手机地址、令牌、数据库和 APK 保持不变。上线以东京 Agent 的 gateway_pipeline 和 gateway_archive 验收为准。
+- **内嵌方案**　Gateway 内嵌 Core，设备访问 `/api/companion/v1`。一位主人、一条私聊时间线。Lune 管设备与展示，Core 管消息、心情和主动决策，网关管上游、摘要池及工具，Ombre 独立提供长期记忆。内嵌启动默认关闭自动记忆投递。普通网关凭证仍走旧路径。
 - **已验证**　集成测试使用模拟上游、临时数据库和本机回环。参见[本轮验收](../docs/07-roadmap.md#094-聊天工具与模型提问)。
 - **未验收**　真机文件选择、录音、切后台、输入法与返回手势。未调用真实语音供应商，腾讯云和豆包凭证、格式支持与账单尚需核对。未连接正式服务、真实私聊或记忆库。
 - **文档交接**　[增量协议](../docs/api/companion-v1-0.9.md)和[转写配置](../deploy/systemd/README.md#可选的网关转写)。数据库只向前升级到 v22，回滚先停服，恢复升级前的成对备份。网关转写默认关闭。旧客户端不支持提问卡片，混用期间可关闭 `core.ask_user`。详情接口仅开放给明确绑定的主人，先在隔离副本更新 Core，再检查 `bootstrap.features.tool_details`。
@@ -22,6 +23,7 @@
 | 0.9.3 气泡角标 | Codex · lune-0.9-integration | cbc4157 | Chat、Notes、QuestionCard、Android 版本、测试与文档 | 沿用 0.9 协议 | 060bbae，单、双角标位置、边缘点击、弹窗背景与正文宽度通过，待真机验证 |
 | 0.9.4 聊天工具 | Codex · lune-0.9-integration | 060bbae | Core 工具详情、模型协议、Android 聊天工具与模拟、测试与文档 | 先增加可选 tool_details，再接入手机 | 模型提问、权限、实时进度和折叠详情通过，待真机验证 |
 | 东京并行试用 | Codex · lune-0.9-integration | 0d970a5 | systemd、试用配置生成器、验收与说明 | Gateway 436af11 | [交给东京 Agent](../deploy/systemd/TRIAL.md)，本地模拟通过，线上未执行 |
+| 原网关转发 | Codex · lune-0.9-integration | 0dab1e8 | Core 聊天、网关转发、部署、联调及文档 | 旧网关 /v1/messages | 本地通过，等待东京升级 |
 
 ## 可并行的下一轮验收
 
