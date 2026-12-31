@@ -10,16 +10,55 @@ import org.junit.Test
 
 /** Enabled only by the disposable FastAPI test runner. No cleartext switch in the app. */
 class LoopbackTest {
-    @Test fun crossChannelExchange() {
-        val port = System.getenv("CCR_LOOPBACK_PORT")?.toIntOrNull()
-        org.junit.Assume.assumeNotNull(port)
-        requireNotNull(port)
-        val local = OkHttpClient.Builder().proxy(java.net.Proxy.NO_PROXY).addInterceptor { chain ->
+    private fun loopback(port: Int) = OkHttpClient.Builder().proxy(java.net.Proxy.NO_PROXY).addInterceptor { chain ->
             val req = chain.request()
             require(req.url.host == "test.invalid")
             val dest = req.url.newBuilder().scheme("http").host("127.0.0.1").port(port).build()
             chain.proceed(req.newBuilder().url(dest).build())
         }.build()
+
+    @Test fun modelToolAndCardRoundTrip() {
+        val port = System.getenv("CCR_TOOL_LOOPBACK_PORT")?.toIntOrNull()
+        org.junit.Assume.assumeNotNull(port)
+        val phone = Gateway("https://test.invalid", "demo-phone", loopback(requireNotNull(port)))
+        runBlocking {
+            withTimeout(15000) {
+                val features = phone.bootstrap().obj("features")
+                assertTrue(features.yes("ask_user") && features.yes("tool_details"))
+                val cursor = phone.messages().long("cursor")
+                val turn = phone.post("question","杭州天气怎么样？").str("turn_id")
+                var tools = listOf<Obj>()
+                var ask = empty
+                phone.events(cursor).first { event ->
+                    when (event.kind) {
+                        "tool.started","tool.finished" -> tools = tools.upsertTool(event.data)
+                        "ask" -> ask = event.data
+                    }
+                    event.kind == "turn.completed"
+                }
+                assertEquals(listOf("查天气","提问"),tools.map { it.str("label") })
+                assertTrue(tools.all { it.str("status") == "succeeded" })
+                val snapshot = phone.messages()
+                val reply = snapshot.rows("messages").last().line()
+                assertEquals(ask.str("ask_id"),snapshot.obj("open_ask").str("ask_id"))
+                assertEquals("带哪把伞？",reply.ask.str("question"))
+                val weather = phone.toolDetail(turn,reply.tools.first().long("tool_id"))
+                assertEquals("杭州",weather.obj("args").str("city"))
+                assertEquals("模拟预报原文：有雨",weather.str("result"))
+                phone.post("answer",ask.choiceText(1),empty.with("ask_answer",ask.answerPayload(1)))
+                phone.events(snapshot.long("cursor")).first { it.kind == "turn.completed" }
+                val closed = phone.messages()
+                assertTrue(closed.obj("open_ask").isEmpty())
+                assertEquals(1L,closed.rows("messages").first { it.str("id")==reply.id }.line().ask.long("choice"))
+            }
+        }
+    }
+
+    @Test fun crossChannelExchange() {
+        val port = System.getenv("CCR_LOOPBACK_PORT")?.toIntOrNull()
+        org.junit.Assume.assumeNotNull(port)
+        requireNotNull(port)
+        val local = loopback(port)
         val phone = Gateway("https://test.invalid", "demo-phone", local)
         val other = Gateway("https://test.invalid", "demo-other", local)
         runBlocking {

@@ -9,8 +9,8 @@ android {
         applicationId = "app.ccr.mobile"
         minSdk = 26
         targetSdk = 37
-        versionCode = 14
-        versionName = "0.9.3"
+        versionCode = 15
+        versionName = "0.9.4"
     }
     testOptions { unitTests.isIncludeAndroidResources = true }
     // Optional release signing: CI fills these from repository secrets.
@@ -79,6 +79,7 @@ tasks.withType<Test>().configureEach {
     forkEvery = 1
     maxHeapSize = "3g"
     inputs.property("motionCapture", System.getenv("LUNE_CAPTURE_MOTION") ?: "")
+    inputs.property("toolLoopbackPort", System.getenv("CCR_TOOL_LOOPBACK_PORT") ?: "")
     inputs.property("loopbackPort", System.getenv("CCR_LOOPBACK_PORT") ?: "")
     systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
     System.getProperties().stringPropertyNames().filter { it.startsWith("robolectric.") }.forEach {

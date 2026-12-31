@@ -365,4 +365,56 @@ class ScreenTest : ScreenFixture() {
         assertEquals("dismissed",s.lines.last().ask.str("state"))
         controller.pause().stop().destroy()
     }
+
+}
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "zh-rCN-w420dp-h933dp-xxhdpi")
+class ToolScreenTest : ScreenFixture() {
+    @Test fun toolsInConversation() {
+        org.robolectric.shadows.ShadowChoreographer.setPaused(true)
+        org.robolectric.shadows.ShadowChoreographer.setFrameDelay(Duration.ofMillis(16))
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val s = controller.get().state
+        val view = controller.get().window.decorView
+        repeat(40) { if (!s.ready) { Thread.sleep(25); settle(50) } }
+        assertTrue(s.demo && s.ready)
+        val bitmap = Bitmap.createBitmap(view.width,view.height,Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        fun advance() { repeat(14) { settle(33); view.draw(canvas) } }
+        fun tap(label: String) {
+            assertTrue(getNode(view,label).config[SemanticsActions.OnClick].action?.invoke() == true)
+            advance()
+        }
+        s.go(Screen.SETTINGS)
+        advance()
+        assertTrue(getNode(view,"模拟工具调用").config[SemanticsActions.OnClick].action?.invoke() == true)
+        repeat(32) { settle(33) }
+        capture(view,"TOOLS_LIVE")
+        assertEquals(s.liveTools.toString(),2,s.liveTools.size)
+        getNode(view,"正在看日程")
+        getNode(view,"查天气 · 已完成")
+        settle(1200)
+        advance()
+        assertTrue(s.liveTools.isEmpty())
+        val toolHeader = getNode(view,"使用了 2 个工具 · 1.8 秒")
+        assertTrue(toolHeader.boundsInRoot.bottom <= getNode(view,"明天下午三点去看展").boundsInRoot.top)
+        capture(view,"TOOLS_CLOSED")
+        tap("使用了 2 个工具")
+        capture(view,"TOOLS_STEPS")
+        tap("展开工具详情 · 查天气")
+        getNode(view,"杭州，午后有小雨")
+        capture(view,"TOOLS_RESULT")
+        tap("展开工具详情 · 看日程")
+        getNode(view,"15:00 · 看展")
+        tap("使用了 2 个工具")
+        s.demoTools()
+        settle(300)
+        s.stopReply()
+        settle(2000)
+        assertTrue(s.liveTools.isEmpty() && !s.busy && s.lines.last().mine)
+        bitmap.recycle()
+        controller.pause().stop().destroy()
+    }
 }

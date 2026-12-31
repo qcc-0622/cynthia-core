@@ -45,7 +45,7 @@ class ProfileTests(unittest.TestCase):
             self.assertEqual(profile["user"], {"name": None, "is_default": True, "avatar": None})
             boot = client.get("/v1/bootstrap", headers=OWNER)
             self.assertEqual(boot.headers["cache-control"], "no-store")
-            self.assertEqual(boot.json()["server_version"], "0.9.0")
+            self.assertEqual(boot.json()["server_version"], "0.9.1")
             self.assertEqual(boot.json()["profile"], profile)
             snapshot = client.get("/v1/messages", headers=OWNER).json()
             self.assertEqual(snapshot["profile"], profile)

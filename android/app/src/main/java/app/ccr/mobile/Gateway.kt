@@ -138,6 +138,11 @@ class Gateway(val address: String, private val token: String, transport: OkHttpC
     suspend fun call(path: String, method: String = "GET", body: Obj? = null): Obj =
         execute(request(path, method, body)) { it.string().parse() }
 
+    suspend fun toolDetail(turn: String, id: Long): Obj {
+        require(turn.matches(identifier) && id > 0)
+        return call("turns/$turn/tools/$id")
+    }
+
     suspend fun bootstrap(): Obj = try { call("bootstrap") }
         catch (e: Status) { if (e.code == 404) empty else throw e }
 

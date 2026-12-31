@@ -2,7 +2,7 @@
 
 [返回设计索引](../README.md) · [部署边界](06-operations.md)
 
-**当前基线**　Android 0.9.1，服务端 0.9.0。[架构图](02-architecture.md) · [多 Agent 协作](08-collaboration.md) · [当前交接](../.agent/HANDOFF.md)
+**当前基线**　Android 0.9.4，服务端 0.9.1。[架构图](02-architecture.md) · [多 Agent 协作](08-collaboration.md) · [当前交接](../.agent/HANDOFF.md)
 
 下表沿用最初的阶段编号，实际进度以各项验收和下方按日期记录的结果为准。历史名称 CCR 指现在的 Lune。文档、模拟通过、隔离集成通过和正式启用分开记录。未连接生产服务。
 
@@ -318,3 +318,13 @@ Core v7 完整测试连续两次各 118 项通过，格式检查 2 项通过。�
 - Robolectric 覆盖 320 × 640 dp、420 × 933 dp。截图见 `app/build/reports/screens` 下的 STAR_CORNER、HEART_CORNER、CHAT、BOTH、ASK 和 ASK_COMPACT。切换单个角标时首次测试在绘制之前读取到空坐标，改为先绘制再取位置。模拟点击边线上方 3 px，两种单角标都能打开对应段落，切换单、双图标时正文宽度一致。
 - 运行 `python -B -m unittest discover -v`，260 项通过。运行 `./gradlew :app:assemblePreview`，用 apksigner 和 aapt 核对 0.9.3（14）与上一版预览包签名和权限一致。未接入正式服务，未在 vivo 真机验证手感。
 - Android 运行 `./gradlew :app:testDebugUnitTest`，21 项常规测试通过。回环测试另用 `python -B android/check_loopback.py` 在临时服务上单独运行通过。
+
+## 0.9.4 聊天工具与模型提问
+
+基线 `060bbae`。Android 0.9.4（15）兼容旧版摘要，Core 0.9.1 新增[按需读取详情](api/companion-v1-0.9.md#33-主人查看本轮工具详情)。数据库仍是 v22。旧版客户端可以忽略新增的能力位。
+
+- 用 `python -B -m unittest -v tests.test_asks tests.test_providers tests.test_tool_activity` 检查两种模型接口的模拟流。上游使用 `core__ask_user` 别名，即使没有文字也能发卡。Lune 选择 B 后，下一轮请求含原问题和选中内容。另覆盖自填、跳过、禁用、非 Lune 渠道、混合工具和改答。
+- 工具详情只供绑定的主人设备查看，不在普通历史和 SSE 中附加工具请求与结果。测试检查越权、跨轮次、重启、删除、切换版本和恢复旧版本。重启后普通工具没有原始详情，保留调用记录。卡片问题从已有数据读取。
+- `python -B android/check_loopback.py` 启动两个独立的本机临时服务。第二条用例通过 Android 网络层读取天气调用、提问事件、卡片和天气详情，发送“B. 蓝色”后在模拟网关的下一次模型请求里校验选择。没有调用正式模型、MCP、Ombre 或付费服务。
+- Android 14 模拟截图在 `app/build/reports/screens` 的 TOOLS_LIVE、TOOLS_CLOSED、TOOLS_STEPS 和 TOOLS_RESULT。采用逐帧绘制检查过渡和点击。尚未在 vivo 真机检查触控、断网切换或动画流畅度。
+- 运行 `python -B -m unittest discover -v`，263 项通过。Android 运行 `./gradlew :app:testDebugUnitTest`，24 项常规测试通过，跳过的 2 项回环测试用上述命令单独运行通过。运行 `./gradlew :app:assemblePreview`，用 apksigner 和 aapt 核对版本 0.9.4（15），签名证书和权限声明与 0.9.3 预览包一致。

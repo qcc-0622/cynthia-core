@@ -157,6 +157,8 @@ class Store:
         self.life = life.Life(self)
         self.services = None
         self.ask_binding = None
+        # Owner drill-down only. Never serialize raw tool data into SQLite, events or exports.
+        self._tool_details = {}
 
     @contextmanager
     def _transaction(self, *, write=False):
@@ -539,6 +541,9 @@ class Store:
         if turn["state"] == "deleted":
             return turn
         self._check_change(db, turn, version)
+        for key in list(self._tool_details):
+            if key[0] == turn_id:
+                del self._tool_details[key]
         db.execute("DELETE FROM attachments WHERE turn_id=?", (turn_id,))
         db.execute("DELETE FROM answer_notes WHERE turn_id=?", (turn_id,))
         initiative.invalidate(db, "deleted")
@@ -791,7 +796,7 @@ class Store:
                    AND state IN ('in_flight','unknown') AND audit_id IS NULL RETURNING action_key""", (key,),
             ).fetchall()])
 
-    def settle_tool(self, audit):
+    def settle_tool(self, audit, *, call=None):
         with self._transaction(write=True) as db:
             # A late receipt after an interruption has no reliable duration.
             keys = [r[0] for r in db.execute(
@@ -801,7 +806,35 @@ class Store:
                 (audit.status, audit.audit_id, audit.action_key),
             ).fetchall()]
             self._tool_finished(db, keys)
+            if (keys and self.ask_binding is not None and call is not None
+                    and isinstance(audit, tools.Result) and audit.action_key == call.action_key
+                    and not sensitive(json.dumps(call.args, ensure_ascii=False))):
+                row = db.execute("""SELECT u.turn_id,c.seq FROM tool_calls c
+                                    JOIN usage u ON u.attempt_id=c.attempt_id
+                                    WHERE c.action_key=?""", (audit.action_key,)).fetchone()
+                self._tool_details[(row["turn_id"], row["seq"])] = {
+                    "args": call.args, "result": audit.result}
+                if len(self._tool_details) > 128:
+                    del self._tool_details[next(iter(self._tool_details))]
             return bool(keys)
+
+    def tool_detail(self, turn_id: str, tool_id: int) -> dict:
+        """A guessed ID cannot reveal a deleted turn or an unselected answer."""
+        with self._transaction() as db:
+            msg = db.execute("""SELECT id,version FROM messages WHERE turn_id=?
+                                AND role='assistant' AND deleted=0""", (turn_id,)).fetchone()
+            if not msg:
+                raise NotFound
+            entry = next((t for t in media.tool_activity(db, turn_id, msg["version"])
+                          if t["tool_id"] == tool_id), None)
+            if not entry:
+                raise NotFound
+            if entry["name"] == tools.ASK:
+                card = asks.for_message(db, msg["id"], msg["version"])
+                if card:
+                    return {"args": {k: card[k] for k in ("question", "options")},
+                            "result": "已生成提问卡片"}
+            return self._tool_details.get((turn_id, tool_id), {"args": None, "result": None})
 
     def unknown_tools(self):
         with self._transaction() as db:

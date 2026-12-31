@@ -4,12 +4,20 @@ import json
 from copy import deepcopy
 
 from cynthia.gateway import _events
-from cynthia.tools import SCHEMAS, ToolRequest
+from cynthia.tools import ASK, SCHEMAS, ToolRequest
 from .pricing import normalize
 
 
 def alias(name):
     return name.replace(".", "__")
+
+
+def tool_spec(name, schema_key):
+    spec = {"name": alias(name), schema_key: SCHEMAS[name].model_json_schema()}
+    if name == ASK:
+        spec["description"] = ("需要用户做选择时，发起一张单选提问卡片。填写一个问题和 2 到 4 个不同选项，"
+                               "不要添加字母编号。用户也可以自填或跳过。调用后本轮结束，等待用户回答。")
+    return spec
 
 
 def _unique(pairs):
@@ -30,7 +38,7 @@ def request_body(payload, protocol, model):
                 if block["type"] == "tool_use":
                     block["name"] = alias(block["name"])
         if names:
-            body["tools"] = [{"name": alias(n), "input_schema": SCHEMAS[n].model_json_schema()}
+            body["tools"] = [tool_spec(n, "input_schema")
                              for n in names]
         return body
     if protocol != "openai":
@@ -59,9 +67,7 @@ def request_body(payload, protocol, model):
     body["messages"] = messages
     if names:
         body["parallel_tool_calls"] = False
-        body["tools"] = [{"type": "function", "function": {
-            "name": alias(n), "parameters": SCHEMAS[n].model_json_schema()
-        }} for n in names]
+        body["tools"] = [{"type": "function", "function": tool_spec(n, "parameters")} for n in names]
     return body
 
 

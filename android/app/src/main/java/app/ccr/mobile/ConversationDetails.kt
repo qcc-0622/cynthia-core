@@ -22,24 +22,19 @@ fun List<Obj>.upsertTool(tool: Obj): List<Obj> {
     return if (index < 0) this + tool else toMutableList().apply { set(index, tool) }
 }
 
-@Composable fun ToolRows(tools: List<Obj>, live: Boolean = false) {
-    if (tools.isEmpty()) return
-    var expanded by remember(tools) { mutableStateOf(false) }
-    Column(Modifier.padding(vertical=4.dp)) {
-        if (!live) Txt("工具记录 · ${tools.size}  " + if (expanded) "⌃" else "⌄",13,Muted,
-            Modifier.clickable { expanded = !expanded }.padding(vertical=6.dp))
-        if (live || expanded) tools.forEach { tool ->
-            val status = when (tool.str("status")) {
-                "started" -> "进行中…"
-                "succeeded" -> "已完成"
-                "failed" -> "未成功"
-                else -> "待确认"
-            }
-            val duration = tool.num("duration_ms")?.let { " · ${it.toLong()} ms" }.orEmpty()
-            Txt(tool.str("label","使用工具") + " · " + status + duration,13,Muted)
+
+// A reconnect can start after tool.started. Restore only this generation, not past retries.
+internal fun Obj.runningTools(attempt: String): List<Obj> = rows("tools")
+    .filter { attempt.isNotBlank() && it.str("generation_id") == attempt && it.long("tool_id") > 0 }
+    .map { row ->
+        val status = when (row.str("state")) {
+            "in_flight" -> "started"
+            "completed" -> "succeeded"
+            "failed" -> "failed"
+            else -> "unknown"
         }
+        Obj(row.filterKeys { it in setOf("name","label","tool_id","duration_ms") }).text("status",status)
     }
-}
 
 @Composable fun Question(s: CompanionState, card: Obj) {
     if (card.isEmpty()) return

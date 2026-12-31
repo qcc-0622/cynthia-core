@@ -1,4 +1,4 @@
-"""Tool activity in the chat stream and on answers. No arguments or results leave Core."""
+"""Tool activity in the chat stream and on answers. Details require an explicit, owner-only read."""
 
 import json
 import unittest
@@ -56,6 +56,44 @@ class ActivityTests(unittest.IsolatedAsyncioTestCase):
         detail = activity["tools"][0]
         self.assertEqual((detail["label"], detail["tool_id"]), ("查天气", events[0][1]["tool_id"]))
         self.assertIsInstance(detail["duration_ms"], int)
+
+    async def test_owner_drill_down_is_separate_volatile_and_scoped(self):
+        other = {"Authorization": "Bearer device2"}
+        async with self.lab.session(life_binding="phone", delay=None) as client:
+            self.assertTrue((await client.get("/v1/bootstrap")).json()["features"]["tool_details"])
+            self.assertFalse((await client.get("/v1/bootstrap",headers=other)).json()["features"]["tool_details"])
+            turn = await self.lab.send(QUESTION)
+            info = await self.lab.wait(turn)
+            row = info["tools"][0]
+            path = f"/v1/turns/{turn}/tools/{row['tool_id']}"
+            self.assertEqual((await client.get(path,headers=other)).status_code,403)
+            self.assertEqual((await client.get(path.replace(turn,"x"))).status_code,404)
+            self.assertEqual((await client.get(path+"0")).status_code,404)
+            detail = await client.get(path)
+            self.assertEqual(detail.headers["cache-control"], "no-store")
+            self.assertEqual(detail.json(), {"args":{"city":"杭州"},"result":"模拟预报原文：有雨"})
+            self.assertNotIn("模拟预报原文", (await client.get("/v1/messages")).text)
+            self.assertNotIn("模拟预报原文", str(info))
+        async with self.lab.session(life_binding="phone", delay=None) as client:
+            self.assertEqual((await client.get(path)).json(), {"args":None,"result":None})
+            (await client.delete(f"/v1/turns/{turn}?version=1")).raise_for_status()
+            self.assertEqual((await client.get(path)).status_code,404)
+
+    async def test_detail_follows_selection_and_deletion(self):
+        async with self.lab.session(life_binding="phone", delay=None) as client:
+            turn = await self.lab.send(QUESTION)
+            info = await self.lab.wait(turn)
+            base = f"/v1/turns/{turn}"
+            path = f"{base}/tools/{info['tools'][0]['tool_id']}"
+            self.assertEqual((await client.get(path)).status_code, 200)
+            self.lab.steps = []
+            (await client.post(base + "/regenerate", json={"request_id":"again","version":1})).raise_for_status()
+            await self.lab.wait(turn)
+            self.assertEqual((await client.get(path)).status_code, 404)
+            (await client.post(base + "/select", json={"version":2,"target_version":1})).raise_for_status()
+            self.assertEqual((await client.get(path)).json()["args"], {"city":"杭州"})
+            (await client.delete(base + "?version=3")).raise_for_status()
+            self.assertEqual((await client.get(path)).status_code, 404)
 
     async def test_plain_answer_has_no_tools(self):
         self.lab.steps = []

@@ -66,12 +66,14 @@ import java.util.Locale
             contentPadding = PaddingValues(top = chrome.top + 8.dp, bottom = chrome.bottom + 8.dp)) {
             if (!draft.isNullOrEmpty() || s.workingTurn.isNotEmpty() || s.sending) {
                 item(key="typing") {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(verticalAlignment = if (s.liveTools.isEmpty()) Alignment.CenterVertically else Alignment.Top) {
                         Art(0, Modifier.size(s.avatars.dp))
                         val visible = remember(draft,s.thoughtTag) { draft.orEmpty().livePreview(s.thoughtTag) }
                         Column(Modifier.padding(horizontal=12.dp).chip(s.painting)) {
-                            ToolRows(s.liveTools,live=true)
-                            SelectionContainer { Txt(visible, s.size, Muted) }
+                            LiveTools(s.liveTools)
+                            if (s.liveTools.isEmpty() || !draft.isNullOrBlank()) {
+                                SelectionContainer { Txt(visible, s.size, Muted) }
+                            }
                         }
                     }
                 }
@@ -89,6 +91,13 @@ import java.util.Locale
                     }
                     if (line.proactive) Txt("主动来信  ·  " + channel(line.source.substringAfter(':')),12,Accent,
                         Modifier.padding(start=(s.avatars+10).dp,top=5.dp,bottom=3.dp).chip(s.painting))
+                    if (!line.mine && line.tools.isNotEmpty()) key(key) {
+                        val toolKey = "$key/tools"
+                        ToolHistory(s,line,expanded[toolKey] == true,{ flip(line.id,toolKey) }) {
+                            reveal?.cancel()
+                            reveal = scope.launch { state.keepNoteVisible("msg-" + line.id, true) }
+                        }
+                    }
                     val heartKey = "$key/heart"
                     Bubble(s, line, expanded[key] == true, expanded[heartKey] == true,
                         flipHeart = { flip(line.id,heartKey) },
@@ -295,10 +304,7 @@ private val dayLabel = DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日  EEEE",
                 if (hasSummary) InlineNote(NoteKind.Summary,open,listOf(line.summary),solid=s.painting,toggle=toggle)
                 if (hasHeart) InlineNote(NoteKind.Heart,heartOpen,text.notes,text.unfinished,s.painting,flipHeart)
             }
-            if (!mine) {
-                ToolRows(line.tools)
-                Question(s,line.ask)
-            }
+            if (!mine) Question(s,line.ask)
         }
         if (mine) {
             Spacer(Modifier.width(8.dp))

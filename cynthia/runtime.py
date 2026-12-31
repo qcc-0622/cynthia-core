@@ -384,7 +384,7 @@ class Runtime:
                 await self.write(self.store.settle_tool, exc.audit)
                 self.notify()
                 raise
-            settled = await self.write(self.store.settle_tool, result)
+            settled = await self.write(self.store.settle_tool, result, call=call)
             self.notify()
             if not settled:
                 raise RuntimeError("Duplicate tool result")

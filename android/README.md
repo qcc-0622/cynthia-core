@@ -1,12 +1,18 @@
 # Lune 安卓客户端
 
-**0.9.3 · versionCode 14**　[返回项目首页](../README.md) · [构建和验证](#构建和验证) · [12 秒交互演示（0.8.2）](../docs/preview/lune-0.8.2.mp4)
+**0.9.4 · versionCode 15**　[返回项目首页](../README.md) · [构建和验证](#构建和验证) · [12 秒交互演示（0.8.2）](../docs/preview/lune-0.8.2.mp4)
 
 应用名为 Lune，聊天对象为 Cynthia。历史项目代号 CCR、协议渠道标识 `cynthia` 和应用包名保持兼容。
 
 使用 Kotlin、Compose 和 OkHttp。包名 `app.ccr.mobile`，最低 Android 8.0。可与 Orange Chat 同时安装。首次启动进入离线演示，示例文本、价格和活动仅用于检查界面。演示中的回复来自本机固定规则。
 
 ## 在手机上试用
+
+### 0.9.4 的工具记录
+
+- 离线点「设置 → 模拟工具调用」可体验先查天气、再看日程。回复完成后，点气泡上方的「使用了 2 个工具」查看每项的状态和耗时，再点一项查看调用参数和返回结果。缺少任一耗时时省略总时长。
+- 在线详情需要 Core 0.9.1 和主人设备权限。普通工具的详情最多暂存 128 条，服务重启后失效。旧服务仍可显示已有的调用记录。
+- 在线点「设置 → 工具管理 → 提问卡片」检查授权。内嵌服务打开 `ask_user` 且当前模型支持工具时，模型可以在 Lune 对话中调用 `core.ask_user`。可发“请用提问卡片问我周末去哪，给我三个选项”试用。模型自行决定是否调用。
 
 ### 0.9.3 的提问卡片和聊天气泡
 
@@ -104,7 +110,7 @@ python -B check_loopback.py
 
 预览包在 `app/build/outputs/apk/preview/app-preview.apk`。采用当前机器的本地调试证书，经过 R8 压缩，供隔离体验。证书不入库，后续覆盖安装需要同一签名。正式发布需另行确定私有签名方案。
 
-ScreenTest 使用 Robolectric Android 14，420 × 933 dp、3 倍密度，结果写入 `app/build/reports/screens/`。它检查离线界面、星标展开后续消息位置、头像和用量面板、菜单与发送。CompactScreenTest 在 320 × 640 dp、2 倍密度和 21 sp 下检查标题与操作区、版本切换和停止回复。两个尺寸在独立进程中测试。测试窗口没有手机系统导航条和真实输入法。首次执行会获取 Robolectric 的 Android 运行库，离线环境可用 `-Drobolectric.dependency.dir=/path/to/local/jars` 指定缓存。
+ScreenTest 使用 Robolectric Android 14，420 × 933 dp、3 倍密度，结果写入 `app/build/reports/screens/`。它检查离线界面、星标展开后续消息位置、头像和用量面板、菜单与发送。ToolScreenTest 从设置进入模拟工具调用，检查实时进度、折叠、切换两项详情和取消。CompactScreenTest 在 320 × 640 dp、2 倍密度和 21 sp 下检查标题与操作区、版本切换和停止回复。两个尺寸在独立进程中测试。测试窗口没有手机系统导航条和真实输入法。首次执行会获取 Robolectric 的 Android 运行库，离线环境可用 `-Drobolectric.dependency.dir=/path/to/local/jars` 指定缓存。
 
 LoopbackTest 由 check_loopback.py 单独启用。需安装上层 requirements-dev.txt。它启动临时数据库和随机本机端口，测试专用拦截器把固定测试域名映射到回环服务。涵盖前台设备和第二个模拟渠道、提交重放、首字片段、最终消息、私有权限、分页、重新生成、跨端切换版本和过期取消请求。常规 Gradle 测试没有该环境变量时会跳过此项。
 

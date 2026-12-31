@@ -31,6 +31,26 @@ class ConversationDetailsTest {
         assertTrue(empty.line().ask.isEmpty())
     }
 
+    @Test fun reconnectOnlyShowsActiveGeneration() {
+        val activity = """{"tools":[
+            {"generation_id":"old","tool_id":1,"state":"completed"},
+            {"generation_id":"new","tool_id":2,"state":"completed","audit_id":"private"},
+            {"generation_id":"new","tool_id":3,"state":"in_flight"}
+        ]}""".parse()
+        val live = activity.runningTools("new")
+        assertEquals(listOf(2L,3L),live.map { it.long("tool_id") })
+        assertEquals(listOf("succeeded","started"),live.map { it.str("status") })
+        assertFalse(live.first().containsKey("audit_id"))
+        assertTrue(activity.runningTools("").isEmpty())
+    }
+
+    @Test fun toolDurationsRequireAllReceipts() {
+        val timed = """{"status":"succeeded","duration_ms":780}""".parse()
+        assertEquals("使用了 1 个工具 · 780 ms",toolSummary(listOf(timed)))
+        assertEquals("使用了 2 个工具 · 待确认",toolSummary(listOf(timed,empty.text("status","unknown"))))
+        assertEquals("使用了 1 个工具 · 有失败",toolSummary(listOf(empty.text("status","failed"))))
+    }
+
     @Test fun quoteUsesUtf16AndOnlyVisibleText() {
         val raw = "🌷<heart>不引用</heart>窗边🌷"
         val line = Line("m","t",1,false,raw,1)

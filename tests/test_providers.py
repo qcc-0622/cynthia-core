@@ -8,7 +8,7 @@ import unittest
 import httpx
 
 from cynthia.gateway import Gateway, GatewayError
-from cynthia.tools import NAMES, WEATHER
+from cynthia.tools import ASK, NAMES, WEATHER
 from gateway_lab.app import create_gateway
 from gateway_lab.pricing import Price, normalize
 from gateway_lab.providers import StreamProvider, alias
@@ -127,6 +127,36 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
                                                               "/v1/messages", "/v1/messages"])
             self.assertEqual([b["max_tokens"] for _, b in self.requests], [2048, 384, 2048, 384])
             self.assertTrue(all("tools" not in b for _, b in self.requests))
+
+    async def test_both_protocols_ask_without_text_and_receive_answer(self):
+        card = {"question":"周末去哪儿？", "options":["海边","山里"]}
+        for protocol in ("openai","anthropic"):
+            with self.subTest(protocol=protocol), TemporaryDirectory() as root:
+                lab = ToolLab(root)
+                self.requests.clear()
+                self.wires = ["".join(events(protocol,name=ASK,args=json.dumps(card))),
+                              "".join(events(protocol,text="那我们去爬山。"))]
+                app = create_gateway(lab.ledger, token=TOKEN, infer=self.provider(protocol),
+                                     models={"chat": ["demo"]})
+                async with lab.run(internal=app, token=TOKEN, ask_user=True, life_binding="phone",delay=None) as client:
+                    turn = await lab.send("周末有空")
+                    await lab.wait(turn)
+                    spec = self.requests[0][1]["tools"][0]
+                    spec = spec.get("function",spec)
+                    self.assertEqual(spec["name"], "core__ask_user")
+                    self.assertIn("单选",spec["description"])
+                    snapshot = (await client.get("/v1/messages")).json()
+                    ask = snapshot["open_ask"]
+                    self.assertEqual(ask["options"],card["options"])
+                    tid = snapshot["messages"][-1]["tools"][0]["tool_id"]
+                    detail = await client.get(f"/v1/turns/{turn}/tools/{tid}")
+                    self.assertEqual(detail.json()["args"],card)
+                    response = await client.post("/v1/messages",json={"content":"B. 山里","client_message_id":"2",
+                        "ask_answer":{"ask_id":ask["ask_id"], "choice":1}})
+                    await lab.wait(response.json()["turn_id"])
+                    self.assertIn("主人选了 B（山里）",str(self.requests[1][1]["messages"]))
+                    self.assertFalse(lab.reads)
+                    self.assertIsNone((await client.get("/v1/messages")).json()["open_ask"])
 
     async def test_both_protocols_complete_a_tool_round_trip(self):
         for protocol, cost in [("openai", 46), ("anthropic", 51)]:

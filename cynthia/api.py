@@ -24,7 +24,7 @@ from .runtime import Model, Runtime, mock_model
 from .store import Conflict, CursorExpired, InvalidCursor, NotFound, StaleTurn, Store
 
 MAX_SEQ = 2**63 - 1
-SERVER_VERSION = "0.9.0"
+SERVER_VERSION = "0.9.1"
 bearer = HTTPBearer(auto_error=False)
 
 
@@ -301,14 +301,15 @@ def create_app(db_path: Path, bindings: dict[str, str], *, model: Model | None =
             raise HTTPException(403)
         return device
 
-    def features():
+    def features(device):
         return {"profile": True, "quote_v2": True, "assistant_quote": True, "tool_activity": True,
+                "tool_details": bool(services and device == life_binding),
                 "ask_user": bool(services and services.ask_user), "transcribe": asr is not None}
 
     @app.get("/v1/bootstrap")
-    def bootstrap(response: Response, _=Depends(binding)):
+    def bootstrap(response: Response, device=Depends(binding)):
         response.headers["Cache-Control"] = "no-store"
-        return {"server_version": SERVER_VERSION, "features": features(), "profile": store.profile(),
+        return {"server_version": SERVER_VERSION, "features": features(device), "profile": store.profile(),
                 "transcribe": ({"formats": asr.formats, "max_bytes": audio.MAX_BYTES,
                                 "max_duration_ms": audio.MAX_MS} if asr else None)}
 
@@ -554,6 +555,13 @@ def create_app(db_path: Path, bindings: dict[str, str], *, model: Model | None =
 
         if owner_reads is not None:
             app.include_router(owner_reads, prefix="/v1", dependencies=[Depends(owner)])
+
+        @app.get("/v1/turns/{turn_id}/tools/{tool_id}")
+        async def tool_detail(turn_id: str, tool_id: int, _=Depends(owner)):
+            if not services or not 1 <= tool_id <= MAX_SEQ:
+                raise NotFound
+            # Serialize reads with answer selection, erasure and tool receipts.
+            return await app.state.runtime.write(store.tool_detail, turn_id, tool_id)
 
         @app.get("/v1/controls")
         def preferences(_=Depends(owner)):

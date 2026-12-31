@@ -1,6 +1,6 @@
 # Companion API v1 · 0.9 增量契约
 
-适用：服务端 0.9.0（Core 数据库 `user_version=22`），Lune 0.9 客户端。本页只写 0.9 新增或改动的接口和 SSE 事件，未提到的接口保持 [03 · 数据与客户端协议](../03-data-api.md) 的行为。
+适用：服务端 0.9.1（Core 数据库 `user_version=22`），Lune 0.9 客户端。本页只写 0.9 新增或改动的接口和 SSE 事件，未提到的接口保持 [03 · 数据与客户端协议](../03-data-api.md) 的行为。
 
 - **路径**　下文 `/v1/...` 相对 Core 根地址。网关内嵌部署的设备地址是 `https://<host>/api/companion/v1/...`。接口返回的相对 URL（例如头像地址）同样相对 Core 根地址，客户端需要自己补 `/api/companion`。
 - **鉴权**　所有接口都要求 `Authorization: Bearer <设备令牌>`。缺失或错误返回 `401 invalid_credentials`。"主人设备"指部署配置里的 owner 绑定（内嵌部署为 `phone`）。没配置 owner 的测试服务把每个设备都当作主人。
@@ -14,12 +14,13 @@
 
 ```json
 {
-  "server_version": "0.9.0",
+  "server_version": "0.9.1",
   "features": {
     "profile": true,
     "quote_v2": true,
     "assistant_quote": true,
     "tool_activity": true,
+    "tool_details": true,
     "ask_user": true,
     "transcribe": true
   },
@@ -32,6 +33,7 @@
 }
 ```
 
+- `features.tool_details` 仅对集成模式下明确绑定的主人设备返回 true。缺失或关闭时，仅展示工具摘要和状态。
 - `features.ask_user` 表示部署配置打开了提问卡片（`ask_user`，systemd 示例默认 `true`，测试和模拟模式默认关闭）。模型是否真的会用，还要看主人是否在 `PUT /v1/controls` 的 `disabled_tools` 里关掉了 `core.ask_user`。
 - `features.transcribe` 为 `false` 时 `transcribe` 字段为 `null`，此时 `POST /v1/transcribe` 返回 `503 asr_unavailable`。
 - `transcribe.formats` 是**当前所配 ASR 供应商**支持的上传类型，见第 5 节。
@@ -257,9 +259,22 @@ data: {"turn_id":"t7…","attempt_id":"g1…","tool_id":17,"name":"mcp.weather.f
 
 客户端可以显示"用了 2 个工具"并展开列表。数组对应**当前选中版本**那次生成。切换版本后跟着变；0.9 之前生成的旧回复没有这个字段。`GET /v1/turns/{id}/activity` 的 `tools` 数组保持原样，每项新增 `tool_id`、`label`、`finished_at`、`duration_ms`。
 
+### 3.3 主人查看本轮工具详情
+
+Core 0.9.1 增加 `GET /v1/turns/{turn_id}/tools/{tool_id}`。只在主动展开具体工具时请求，使用助手消息的轮次 ID 和该项的整数 `tool_id`。响应为 `Cache-Control: no-store`。
+
+```json
+{"args":{"city":"杭州"},"result":"杭州午后有雨。"}
+```
+
+- 服务要求显式的主人绑定。令牌无效返回 401，其余设备返回 403。轮次、当前选中回复版本和工具编号必须同时匹配，已删除或不匹配返回 404。
+- Core 进程内最多保留最近 128 条通过校验的成功调用详情，删除轮次时清除。进程重启或缓存淘汰后返回 `{"args":null,"result":null}`。此时仍能查看状态和耗时。不会为此重新调用工具。
+- `core.ask_user` 从已保存的卡片读取问题与选项，结果为“已生成提问卡片”。用户的回答另随消息发送。详情接口不返回审批、审计或动作键，原有消息和事件没有新增工具参数或工具回执。
+- 客户端显示的时长为各次工具执行时间之和，不包含模型推理。任何一项缺少耗时就省略总时长。
+
 ## 4. AI 提问卡片
 
-模型可以调用 `core.ask_user` 工具问主人一个单选题。这个工具由 Core 自己处理，不经过网关工具目录，也不调用 MCP。
+模型可以调用 `core.ask_user` 工具问主人一个单选题。这个工具由 Core 自己处理，不经过网关工具目录，也不调用 MCP。OpenAI 和 Anthropic 适配器把工具名编码为 `core__ask_user`，向模型提供用途说明和参数 schema，收到调用后还原内部名称。
 
 - 参数：`question` 为 1–200 个字符；`options` 为 2–4 个字符串，每个 1–40 个字符，去掉首尾空白后不能为空，也不能重复。不合规的调用让本轮失败（与其他非法工具调用一致）。
 - 只在 Lune 设备发起的轮次里提供。来自 Telegram、QQ、微信的轮次不提供这个工具。主人可以在 `PUT /v1/controls` 的 `disabled_tools` 里加入 `core.ask_user` 关掉它，`GET /v1/controls/tools` 会列出它，`risk` 为 `local`。

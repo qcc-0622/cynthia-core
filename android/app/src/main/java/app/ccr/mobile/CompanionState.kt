@@ -122,6 +122,40 @@ class CompanionState(app: Application) : AndroidViewModel(app) {
         lines = lines.map { if (it.ask.str("ask_id") == id) it.copy(ask = card) else it }
     }
 
+    fun demoTools() {
+        if (!demo || !canAct) return
+        if (openAsk.isNotEmpty()) return demoQuestion()
+        go(Screen.CHAT)
+        val turn = UUID.randomUUID().toString()
+        val seq = (lines.lastOrNull()?.seq ?: 0L) + 1
+        lines += Line(turn,turn,seq,true,"明天在杭州有什么安排？出门要带伞吗？",1)
+        sending = true
+        demoJob = scope.launch {
+            try {
+                suspend fun step(id: Long, name: String, label: String, ms: Long, args: Obj, result: String) {
+                    val row = buildJsonObject {
+                        put("tool_id",id)
+                        put("name",name)
+                        put("label",label)
+                        put("status","started")
+                    }
+                    liveTools = liveTools.upsertTool(row)
+                    delay(ms)
+                    liveTools = liveTools.upsertTool(row.text("status","succeeded")
+                        .with("duration_ms",JsonPrimitive(ms))
+                        .with("demo_detail",empty.with("args",args).text("result",result)))
+                }
+                step(1,"mcp.weather.forecast","查天气",780,empty.text("city","杭州"),"杭州，午后有小雨，气温 22–26 ℃。")
+                step(2,"mcp.calendar.list","看日程",1020,empty.text("day","2026-06-15"),"15:00 · 看展")
+                lines += Line("a$turn",turn,seq+1,false,"明天下午三点去看展。杭州午后有小雨，记得带把伞。",1,
+                    tools=liveTools)
+            } finally {
+                liveTools = emptyList()
+                sending = false
+            }
+        }
+    }
+
     fun demoQuestion() {
         if (!demo || !canAct) return
         foldedAskId = ""
@@ -134,7 +168,9 @@ class CompanionState(app: Application) : AndroidViewModel(app) {
             put("question", "周末想去哪儿走走？")
             put("options", JsonArray(listOf("海边","山里","留在家里","先去花市挑一束洋桔梗，等傍晚凉快一点，再沿着河边慢慢走回家").map { JsonPrimitive(it) }))
         }
-        val tool = empty.text("label","提问").text("status","succeeded")
+        val args = empty.text("question",card.str("question")).with("options",card.getValue("options"))
+        val tool = empty.text("label","提问").text("status","succeeded").text("name","core.ask_user")
+            .with("tool_id",JsonPrimitive(1)).with("demo_detail",empty.with("args",args).text("result","已生成提问卡片"))
         lines += Line(id,id,(lines.lastOrNull()?.seq ?: 0L)+1,false,card.str("question"),1,
             ask=card,tools=listOf(tool))
         openAsk = card
@@ -732,6 +768,12 @@ class CompanionState(app: Application) : AndroidViewModel(app) {
                 val active = state.str("state") in listOf("queued", "running")
                 workingTurn = if (active) last.orEmpty() else ""
                 workingAttempt = if (active) state.str("attempt_id") else ""
+                if (state.str("state") == "running" && features.yes("tool_activity")) {
+                    liveTools = withTimeoutOrNull(1800) {
+                        try { gate.call("turns/$last/activity").runningTools(workingAttempt) }
+                        catch (_: java.io.IOException) { emptyList() }
+                    }.orEmpty()
+                }
                 if (!active && lines.lastOrNull()?.mine == true && state.str("state") in listOf("failed","interrupted"))
                     tell("上次回复未完成")
                 if (retryAnswer?.first != lines.lastOrNull()) retryAnswer = null

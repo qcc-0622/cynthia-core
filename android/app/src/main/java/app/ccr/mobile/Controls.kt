@@ -104,6 +104,7 @@ private fun Obj.update(settings: Obj) = buildJsonObject {
             "mcp.weather.forecast" -> "天气预报"
             "mcp.calendar.list" -> "日历查询"
             "lab.notes.create" -> "沙箱笔记"
+            "core.ask_user" -> "提问卡片"
             else -> name
         }
         val state=when {
