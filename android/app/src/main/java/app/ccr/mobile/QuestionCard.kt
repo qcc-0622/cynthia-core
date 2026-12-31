@@ -41,7 +41,7 @@ import com.composables.icons.lucide.*
         Box(Modifier.fillMaxSize(), contentAlignment=Alignment.BottomCenter) {
             if (card == null) return@Box
             val dark = Paper.luminance() < .5f
-            val scrim = if (dark) Color(0x72000000) else Color(0x42A77981)
+            val scrim = Color.Black.copy(alpha = if (dark) .32f else .12f)
             Box(Modifier.matchParentSize().background(scrim)
                 .pointerInput(keyboard,card) { detectTapGestures { fold() } })
             Box(Modifier.windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))

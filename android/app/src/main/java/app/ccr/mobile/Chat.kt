@@ -233,27 +233,34 @@ private val dayLabel = DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日  EEEE",
     val text = remember(line, s.thoughtTag) { line.present(s.thoughtTag) }
     val hasHeart = text.notes.isNotEmpty()
     val hasSummary = line.summary.isNotBlank()
-    val shape = RoundedCornerShape(s.radius.dp)
+    val marked = hasHeart || hasSummary
+    val radius = s.radius.dp
+    val shape = RoundedCornerShape(radius, if (marked) minOf(radius, 4.dp) else radius, radius, radius)
+    val surface = if (mine) Blush else Card
+    val topGap = if (marked) 4.dp else 0.dp
     Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
         if (!mine) {
-            Art(0, Modifier.size(s.avatars.dp).clickable(onClickLabel="此刻的心情") {
-                s.load("life/mood")
-                s.sheet = Sheet.MOOD
-            })
+            Box(Modifier.padding(top=topGap)) {
+                Art(0, Modifier.size(s.avatars.dp).clickable(onClickLabel="此刻的心情") {
+                    s.load("life/mood")
+                    s.sheet = Sheet.MOOD
+                })
+            }
             Spacer(Modifier.width(8.dp))
         }
         Column(Modifier.weight(1f, fill=false).padding(start=if (mine) 30.dp else 0.dp,
-            end=if (mine || hasHeart || hasSummary) 0.dp else 30.dp),
+            end=if (mine || marked) 0.dp else 30.dp),
             horizontalAlignment=if (mine) Alignment.End else Alignment.Start) {
-            val decorated = Modifier.clip(shape).background(bubbleFill(if (mine) Blush else Card))
+            val decorated = Modifier.padding(top=topGap, end=if (marked) NoteTarget / 2 else 0.dp)
+                .widthIn(min=if (hasHeart && hasSummary) NoteTarget * 1.5f else 0.dp)
+                .clip(shape).background(bubbleFill(surface))
                 .then(if (!mine) Modifier.border(1.dp, Rule, shape) else Modifier)
             val tap = if (onActions == null) Modifier else Modifier.clickable(
                 onClickLabel=if (actionsOpen) "收起消息操作" else "展开消息操作"
             ) { onActions(!actionsOpen) }
-            Row(decorated.then(tap), verticalAlignment=Alignment.Top) {
+            Box {
                 // Keep the selection container in place as the toolbar opens and closes.
-                Column(Modifier.weight(1f,fill=false)
-                    .padding(start=11.dp, top=5.dp, bottom=5.dp, end=if (hasHeart || hasSummary) 2.dp else 11.dp)) {
+                Column(decorated.then(tap).padding(horizontal=11.dp,vertical=5.dp)) {
                     if (line.quote.isNotEmpty()) {
                         val deleted = if (line.quote.yes("source_deleted")) "原消息已删除 · " else ""
                         Txt("↳  " + deleted + line.quote.str("text"),13,Muted,lines=3)
@@ -269,10 +276,11 @@ private val dayLabel = DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日  EEEE",
                         Txt(text.preview, s.size)
                     }
                 }
-                if (hasSummary || hasHeart) {
-                    Row(Modifier.padding(end=3.dp)) {
-                        if (hasSummary) NoteMark(NoteKind.Summary,open,toggle)
-                        if (hasHeart) NoteMark(NoteKind.Heart,heartOpen,flipHeart)
+                if (marked) {
+                    // Center the last mark on the corner, independent of text wrapping.
+                    Row(Modifier.align(Alignment.TopEnd).offset(y=topGap - NoteTarget / 2)) {
+                        if (hasHeart) NoteMark(NoteKind.Heart,heartOpen,surface,flipHeart)
+                        if (hasSummary) NoteMark(NoteKind.Summary,open,surface,toggle)
                     }
                 }
             }

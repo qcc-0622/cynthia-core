@@ -308,3 +308,13 @@ Core v7 完整测试连续两次各 118 项通过，格式检查 2 项通过。�
 - 运行 `python -B -m unittest discover -v`，260 项通过。Android 目录运行 `./gradlew :app:testDebugUnitTest`，21 项常规测试通过。另用 `python -B android/check_loopback.py` 启动隔离服务，单独运行回环测试通过。
 - Robolectric 使用 Android 14，检查 320 × 640 dp 和 420 × 933 dp 两种尺寸，截图见 `app/build/reports/screens` 下的 ASK、ASK_COMPACT、CHAT 和 BOTH。覆盖长选项换行、暂存后继续、自填与点选、跳过、原草稿保留和角标边界。
 - 运行 `./gradlew :app:assemblePreview`，用 apksigner 和 aapt 确认版本 0.9.2（13），签名证书和权限声明与 0.9.1 预览包一致。未在真机上验证输入法、返回手势和动画。未连接正式服务。
+
+## 0.9.3 气泡角标与提问遮罩
+
+基线为 `cbc4157`。只改 Android 展示层，消息格式、提问协议和服务端不变。
+
+- 角标轮廓覆盖气泡边线。单个角标的中心与气泡右上角重合，两个角标共存时，爱心沿上边线向左移 24 dp，星星留在右上角。图标共用气泡外侧预留的半个触控宽度，正文的左右内边距均为 11 dp。
+- 提问卡片外改为黑色遮罩，浅色主题透明度参数为 0.12，深色为 0.32。浅色演示截图中同一点的 RGB 从聊天页的 (236, 238, 242) 变为弹窗后的 (207, 209, 212)。卡片自身沿用 0.9.2 的配色。
+- Robolectric 覆盖 320 × 640 dp、420 × 933 dp。截图见 `app/build/reports/screens` 下的 STAR_CORNER、HEART_CORNER、CHAT、BOTH、ASK 和 ASK_COMPACT。切换单个角标时首次测试在绘制之前读取到空坐标，改为先绘制再取位置。模拟点击边线上方 3 px，两种单角标都能打开对应段落，切换单、双图标时正文宽度一致。
+- 运行 `python -B -m unittest discover -v`，260 项通过。运行 `./gradlew :app:assemblePreview`，用 apksigner 和 aapt 核对 0.9.3（14）与上一版预览包签名和权限一致。未接入正式服务，未在 vivo 真机验证手感。
+- Android 运行 `./gradlew :app:testDebugUnitTest`，21 项常规测试通过。回环测试另用 `python -B android/check_loopback.py` 在临时服务上单独运行通过。

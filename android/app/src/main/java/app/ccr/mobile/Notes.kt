@@ -23,7 +23,7 @@ import kotlin.math.sin
 
 internal const val NOTE_ENTER_MS = 275
 
-// Both marks are drawn on a 24-unit grid, without a background masking the bubble.
+internal val NoteTarget = 24.dp
 enum class NoteKind(val action: String, val heading: String) {
     Summary("思考摘要", "思考摘要"),
     Heart("手写思考", "心声")
@@ -46,7 +46,7 @@ private fun outline(kind: NoteKind) = Path().apply {
     close()
 }
 
-@Composable fun NoteMark(kind: NoteKind, open: Boolean, toggle: () -> Unit) {
+@Composable fun NoteMark(kind: NoteKind, open: Boolean, surface: Color, toggle: () -> Unit) {
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     val press by animateFloatAsState(if (pressed) .84f else 1f, tween(if (pressed) 65 else 135))
@@ -54,13 +54,13 @@ private fun outline(kind: NoteKind) = Path().apply {
     val ink = Accent
     val path = remember(kind) { outline(kind) }
     val label = (if (open) "收起" else "展开") + kind.action
-    Canvas(Modifier.size(26.dp,30.dp)
+    Canvas(Modifier.size(NoteTarget)
         .clickable(interactionSource=source, indication=null, onClickLabel=label,
             role=Role.Button, onClick=toggle)
         .semantics {
             contentDescription = kind.heading
             stateDescription = if (open) "已展开" else "已收起"
-        }.padding(start=6.dp,end=6.dp,top=6.dp,bottom=10.dp)) {
+        }.padding(if (kind == NoteKind.Summary) 4.dp else 5.dp)) {
         val t = progress
         val pulse = sin(t * Math.PI).toFloat()
         val factor = size.minDimension / 24f * press * (1f + .16f * pulse)
@@ -68,6 +68,8 @@ private fun outline(kind: NoteKind) = Path().apply {
             rotate(if (kind == NoteKind.Summary) t * 90f else 0f, Offset.Zero) {
                 scale(factor, factor, Offset.Zero) {
                     translate(-12f,-12f) {
+                        // Interrupt the bubble border only within the outline of this mark.
+                        drawPath(path, surface)
                         drawPath(path, ink, alpha=.92f*t)
                         drawPath(path, ink, alpha=.8f+.2f*t,
                             style=Stroke(width=1.75f,join=StrokeJoin.Round))

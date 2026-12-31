@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Looper
 import android.view.View
+import android.view.MotionEvent
 import android.view.inspector.WindowInspector
 import androidx.compose.ui.node.RootForTest
 import androidx.compose.ui.semantics.*
@@ -124,6 +125,34 @@ class ScreenTest : ScreenFixture() {
         assertEquals("Lune", channel("cynthia"))
         assertEquals("m9", s.latest?.str("message_id"))
         capture(view, "CHAT")
+        val bothWidth = getNode(view,"白色洋桔梗").boundsInRoot.width
+        val initialLines = s.lines
+        val message = initialLines.single { it.id == "m7" }
+        for (star in listOf(true,false)) {
+            val single = if (star) message.copy(body=message.present(s.thoughtTag).preview)
+                else message.copy(summary="")
+            s.lines = initialLines.map { if (it == message) single else it }
+            settle()
+            // Draw the new lazy item before reading its layout coordinates.
+            capture(view, if (star) "STAR_CORNER" else "HEART_CORNER")
+            settle()
+            val bubble = getNode(view,"白色洋桔梗").boundsInRoot
+            val mark = getNode(view,if (star) "展开思考摘要" else "展开手写思考").boundsInRoot
+            assertEquals(bubble.right,mark.center.x,1f)
+            assertEquals(bubble.top,mark.center.y,1f)
+            assertEquals(bothWidth,bubble.width,1f)
+            // Hit-test the painted corner, including the part just above the border.
+            val down = android.os.SystemClock.uptimeMillis()
+            for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                val event = MotionEvent.obtain(down,down,action,mark.center.x,mark.center.y - 3f,0)
+                view.dispatchTouchEvent(event)
+                event.recycle()
+            }
+            settle()
+            press(view, if (star) "收起思考摘要" else "收起手写思考")
+        }
+        s.lines = initialLines
+        settle()
         val before = getNode(view,"已经插好").boundsInRoot.top
         fun countActions(): Int {
             val root = (view as ViewGroup).descendants.filterIsInstance<RootForTest>().first()
