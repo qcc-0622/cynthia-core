@@ -21,9 +21,6 @@ import kotlinx.serialization.json.*
 
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.gestures.scrollBy
-import kotlinx.coroutines.flow.distinctUntilChangedBy
-import kotlinx.coroutines.flow.takeWhile
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.Job
 import kotlin.coroutines.coroutineContext
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -46,8 +43,11 @@ import java.util.Locale
     val nearBottom by remember { derivedStateOf { state.firstVisibleItemIndex <= 1 } }
     val draft = s.partial?.text
     val scope = rememberCoroutineScope()
+    // One inline toolbar for the whole conversation, independent of the two note states.
+    var actionKey by remember(s.session, s.lines.lastOrNull()?.id) { mutableStateOf<String?>(null) }
     var reveal by remember { mutableStateOf<Job?>(null) }
     fun flip(id: String, key: String) {
+        actionKey = null
         reveal?.cancel()
         val opening = expanded[key] != true
         if (opening) expanded[key] = true else expanded.remove(key)
@@ -62,7 +62,7 @@ import java.util.Locale
             androidx.compose.ui.res.painterResource(R.drawable.lune_painting), null,
             Modifier.fillMaxSize(), contentScale=androidx.compose.ui.layout.ContentScale.Crop, alpha=.4f)
         LazyColumn(Modifier.fillMaxSize().padding(horizontal=12.dp), state, reverseLayout=true,
-            verticalArrangement = Arrangement.spacedBy(if (s.compact) 9.dp else 15.dp, Alignment.Top),
+            verticalArrangement = Arrangement.spacedBy(if (s.compact) 8.dp else 15.dp, Alignment.Top),
             contentPadding = PaddingValues(top = chrome.top + 8.dp, bottom = chrome.bottom + 8.dp)) {
             if (!draft.isNullOrEmpty() || s.workingTurn.isNotEmpty() || s.sending) {
                 item(key="typing") {
@@ -91,9 +91,10 @@ import java.util.Locale
                         Modifier.padding(start=(s.avatars+10).dp,top=5.dp,bottom=3.dp).chip(s.painting))
                     val heartKey = "$key/heart"
                     Bubble(s, line, expanded[key] == true, expanded[heartKey] == true,
-                        { flip(line.id,heartKey) }, actions = true) {
-                        flip(line.id,key)
-                    }
+                        flipHeart = { flip(line.id,heartKey) },
+                        actionsOpen = actionKey == key,
+                        onActions = { show -> actionKey = if (show) key else null },
+                        toggle = { flip(line.id,key) })
                     notes[line.id]?.takeIf { s.settings.yes("show_notes") || !s.demo }?.let { note ->
                         Row(Modifier.padding(start=(s.avatars+10).dp).chip(s.painting)
                             .clickable(onClickLabel="此刻的心情") { s.sheet = Sheet.MOOD }
@@ -193,19 +194,21 @@ import java.util.Locale
 // reaches the top, reveal its beginning instead of scrolling past the original line.
 private suspend fun LazyListState.keepNoteVisible(key: String, opening: Boolean) {
     val durationScale = coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f
-    withTimeoutOrNull(150L + (NOTE_ENTER_MS * durationScale).toLong()) {
-        snapshotFlow { layoutInfo.visibleItemsInfo.find { it.key == key } }
-            .takeWhile { it != null && !isScrollInProgress }
-            .distinctUntilChangedBy { it?.size }
-            .collect { item ->
-                if (item == null) return@collect
-                // The far edge of a reversed list sits under the floating header.
-                val limit = layoutInfo.viewportEndOffset - layoutInfo.afterContentPadding
-                val shift = if (opening) (item.offset + item.size - limit).coerceAtLeast(0)
-                    else (item.offset - minOf(0, limit-item.size)).coerceAtMost(0)
-                if (shift != 0) scrollBy(shift.toFloat())
-            }
-    }
+    // Use the same frame clock as AnimatedVisibility. A slow measure of a long
+    // note can exhaust a wall-clock timeout before the final layout is visible.
+    val start = withFrameMillis { it }
+    var elapsed = 0L
+    do {
+        if (isScrollInProgress) return
+        val layout = layoutInfo
+        val item = layout.visibleItemsInfo.find { it.key == key } ?: return
+        val limit = layout.viewportEndOffset - layout.afterContentPadding
+        val shift = if (opening) (item.offset + item.size - limit).coerceAtLeast(0)
+            else (item.offset - minOf(0, limit-item.size)).coerceAtMost(0)
+        if (shift != 0) scrollBy(shift.toFloat())
+        if (elapsed >= NOTE_ENTER_MS * durationScale + 80) break
+        elapsed = withFrameMillis { it } - start
+    } while (true)
 }
 
 private val dayLabel = DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日  EEEE", Locale.CHINA)
@@ -223,7 +226,8 @@ private val dayLabel = DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日  EEEE",
 }
 
 @Composable fun Bubble(s: CompanionState, line: Line, open: Boolean,
-                       heartOpen: Boolean = false, flipHeart: () -> Unit = {}, actions: Boolean = false,
+                       heartOpen: Boolean = false, flipHeart: () -> Unit = {},
+                       actionsOpen: Boolean = false, onActions: ((Boolean) -> Unit)? = null,
                        toggle: () -> Unit) {
     val mine = line.mine
     val text = remember(line, s.thoughtTag) { line.present(s.thoughtTag) }
@@ -239,25 +243,17 @@ private val dayLabel = DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日  EEEE",
             Spacer(Modifier.width(8.dp))
         }
         Column(Modifier.weight(1f, fill=false).padding(start=if (mine) 30.dp else 0.dp,
-            end=if (mine || hasHeart || hasSummary) 0.dp else 30.dp)) {
-            Row(verticalAlignment=Alignment.Bottom) {
+            end=if (mine || hasHeart || hasSummary) 0.dp else 30.dp),
+            horizontalAlignment=if (mine) Alignment.End else Alignment.Start) {
+            Row(verticalAlignment=Alignment.Top) {
                 val decorated = Modifier.clip(shape).background(bubbleFill(if (mine) Blush else Card))
                     .then(if (!mine) Modifier.border(1.dp, Rule, shape) else Modifier)
-                // Long-press belongs to text selection; the actions row and tap reach the rest.
-                Column(Modifier.weight(1f,fill=false).then(decorated).clickable(
-                        onClickLabel=when {
-                            hasSummary -> "切换摘要"
-                            hasHeart -> "切换手写思考"
-                            else -> "消息操作"
-                        },
-                        onClick={
-                            when {
-                                hasSummary -> toggle()
-                                hasHeart -> flipHeart()
-                                else -> s.actions(line)
-                            }
-                        }
-                    ).padding(horizontal=11.dp,vertical=5.dp)) {
+                val tap = if (onActions == null) Modifier else Modifier.clickable(
+                    onClickLabel=if (actionsOpen) "收起消息操作" else "展开消息操作"
+                ) { onActions(!actionsOpen) }
+                // Keep the selection container in place as the toolbar opens and closes.
+                Column(Modifier.weight(1f,fill=false).then(decorated).then(tap)
+                    .padding(horizontal=11.dp,vertical=5.dp)) {
                     if (line.quote.isNotEmpty()) {
                         val deleted = if (line.quote.yes("source_deleted")) "原消息已删除 · " else ""
                         Txt("↳  " + deleted + line.quote.str("text"),13,Muted,lines=3)
@@ -273,8 +269,21 @@ private val dayLabel = DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日  EEEE",
                         Txt(text.preview, s.size)
                     }
                 }
-                if (hasSummary) NoteMark(NoteKind.Summary,open,toggle)
-                if (hasHeart) NoteMark(NoteKind.Heart,heartOpen,flipHeart)
+                if (hasSummary || hasHeart) {
+                    // Anchor to the first line even when the reply wraps. The offset uses
+                    // only the trailing bubble padding, leaving the text selectable.
+                    Row(Modifier.offset(x=(-10).dp,y=(-6).dp)) {
+                        if (hasSummary) NoteMark(NoteKind.Summary,open,toggle)
+                        if (hasHeart) NoteMark(NoteKind.Heart,heartOpen,flipHeart)
+                    }
+                }
+            }
+            if (onActions != null) key(line.version) {
+                AnimatedVisibility(actionsOpen,
+                    enter=expandVertically(tween(190),expandFrom=Alignment.Top) + fadeIn(tween(145)),
+                    exit=shrinkVertically(tween(150),shrinkTowards=Alignment.Top) + fadeOut(tween(100))) {
+                    BubbleActions(s,line,text.preview) { onActions(false) }
+                }
             }
             key(line.version, s.thoughtTag) {
                 if (hasSummary) InlineNote(NoteKind.Summary,open,listOf(line.summary),solid=s.painting,toggle=toggle)
@@ -284,7 +293,6 @@ private val dayLabel = DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日  EEEE",
                 ToolRows(line.tools)
                 Question(s,line.ask)
             }
-            if (actions && !mine) ReplyActions(s, line, text.preview)
         }
         if (mine) {
             Spacer(Modifier.width(8.dp))
@@ -367,14 +375,13 @@ private val dayLabel = DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日  EEEE",
 private val clockLabel = DateTimeFormatter.ofPattern("HH:mm", Locale.CHINA)
 
 @Composable private fun MiniAction(icon: ImageVector, name: String, enabled: Boolean = true, click: () -> Unit) {
-    Box(Modifier.size(48.dp).clip(CircleShape).clickable(enabled=enabled, onClickLabel=name, role=androidx.compose.ui.semantics.Role.Button, onClick=click),
+    Box(Modifier.size(38.dp,34.dp).clip(CircleShape).clickable(enabled=enabled, onClickLabel=name, role=androidx.compose.ui.semantics.Role.Button, onClick=click),
         Alignment.Center) {
         Icon(icon, name, Modifier.size(16.dp), tint=if (enabled) Muted else Muted.copy(alpha=.4f))
     }
 }
 
-// A permanent, quiet row under each reply: time, copy, regenerate, delete and more.
-@Composable private fun ReplyActions(s: CompanionState, line: Line, text: String) {
+@Composable private fun BubbleActions(s: CompanionState, line: Line, text: String, close: () -> Unit) {
     val clipboard = androidx.compose.ui.platform.LocalClipboard.current
     val scope = rememberCoroutineScope()
     var confirm by remember { mutableStateOf("") }
@@ -382,18 +389,19 @@ private val clockLabel = DateTimeFormatter.ofPattern("HH:mm", Locale.CHINA)
     val clock = remember(line.time) {
         runCatching { Instant.parse(line.time).atZone(zone).format(clockLabel) }.getOrNull()
     }
-    Row(Modifier.padding(start=(s.avatars - 6).dp).then(if (s.painting) Modifier.background(Paper, CircleShape) else Modifier),
+    Row(Modifier.then(if (s.painting) Modifier.background(Paper, CircleShape) else Modifier),
         verticalAlignment=Alignment.CenterVertically) {
         if (clock != null) Txt(clock, 12, Muted, Modifier.padding(start=10.dp, end=4.dp))
         MiniAction(Lucide.Copy, "复制") {
             scope.launch {
                 clipboard.setClipEntry(androidx.compose.ui.platform.ClipEntry(android.content.ClipData.newPlainText("Lune", text)))
+                s.tell("已复制")
+                close()
             }
-            s.tell("已复制")
         }
-        if (line == s.lines.lastOrNull() && !line.proactive) MiniAction(Lucide.RotateCcw, "重新生成", s.canAct) { confirm = "regenerate" }
+        if (!line.mine && line == s.lines.lastOrNull() && !line.proactive) MiniAction(Lucide.RotateCcw, "重新生成", s.canAct) { confirm = "regenerate" }
         MiniAction(Lucide.Trash2, "删除整轮对话", s.canAct) { confirm = "delete" }
-        MiniAction(Lucide.Ellipsis, "更多消息操作") { s.actions(line) }
+        MiniAction(Lucide.Ellipsis, "更多消息操作") { close(); s.actions(line) }
     }
     if (confirm.isNotEmpty()) {
         val regenerate = confirm == "regenerate"
@@ -406,6 +414,7 @@ private val clockLabel = DateTimeFormatter.ofPattern("HH:mm", Locale.CHINA)
             }) },
             confirmButton={ TextButton(onClick={
                 confirm=""
+                close()
                 if (regenerate) s.regenerate(line) else s.remove(line)
             }) { Text(if (regenerate) "确认" else "确认删除") } },
             dismissButton={ TextButton(onClick={ confirm="" }) { Text("取消") } })

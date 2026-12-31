@@ -120,7 +120,37 @@ class ScreenTest : ScreenFixture() {
         assertEquals("m9", s.latest?.str("message_id"))
         capture(view, "CHAT")
         val before = getNode(view,"已经插好").boundsInRoot.top
+        fun countActions(): Int {
+            val root = (view as ViewGroup).descendants.filterIsInstance<RootForTest>().first()
+            return root.semanticsOwner.getAllSemanticsNodes(mergingEnabled=true).count {
+                it.config.getOrNull(SemanticsActions.OnClick)?.label == "复制"
+            }
+        }
+        assertEquals(0,countActions())
+        press(view,"白色洋桔梗")
+        assertNull(s.sheet)
+        assertEquals(1,countActions())
+        getNode(view,"展开手写思考")
+        getNode(view,"展开思考摘要")
+        getNode(view,"删除整轮对话")
+        capture(view,"BUBBLE_ACTIONS")
+        val original = s.lines
+        press(view,"删除整轮对话")
+        val confirmDelete = WindowInspector.getGlobalWindowViews().last { it !== view && it.width > 0 }
+        getNode(confirmDelete,"确认删除")
+        press(confirmDelete,"取消")
+        assertEquals(original,s.lines)
+        press(view,"那就好")
+        assertEquals(1,countActions())
+        getNode(view,"收起消息操作")
+        press(view,"那就好")
+        assertEquals(0,countActions())
+        capture(view,"ACTIONS_CLOSED")
+        assertEquals(before, getNode(view,"已经插好").boundsInRoot.top, 1f)
+        press(view,"白色洋桔梗")
+        assertEquals(1,countActions())
         press(view,"展开手写思考")
+        assertEquals(0,countActions())
         capture(view,"HEART")
         val noteBottom = getNode(view,"替她挑一束").boundsInRoot.bottom
         val belowHeart = getNode(view,"已经插好").boundsInRoot.top
@@ -137,8 +167,13 @@ class ScreenTest : ScreenFixture() {
         val after = getNode(view,"已经插好").boundsInRoot.top
         assertTrue("before=$before after=$after note=${note.boundsInRoot}",after > before && after >= note.boundsInRoot.bottom)
         press(view, "收起思考摘要")
-        capture(view, "CHAT")
+        capture(view, "NOTES_CLOSED")
         assertEquals(before, getNode(view,"已经插好").boundsInRoot.top, 1f)
+        press(view,"白色洋桔梗")
+        press(view,"复制")
+        val clip = activity.getSystemService(android.content.ClipboardManager::class.java).primaryClip
+        assertEquals("又是你喜欢的白色洋桔梗？",clip?.getItemAt(0)?.text?.toString())
+        assertEquals(0,countActions())
         for ((label, sheet) in listOf("此刻的心情" to Sheet.MOOD, "32,768" to Sheet.USAGE)) {
             press(view, label)
             assertEquals(sheet, s.sheet)
@@ -220,6 +255,8 @@ class ScreenTest : ScreenFixture() {
         assertNull(s.latest)
         assertTrue(s.lines.last().body.contains("窗边"))
         press(view,"我的花开啦")
+        assertNull(s.sheet)
+        press(view,"更多消息操作")
         assertEquals(Sheet.ACTIONS, s.sheet)
         val actions = WindowInspector.getGlobalWindowViews().last { it !== view && it.width > 0 }
         getNode(actions,"编辑重发")

@@ -2,7 +2,7 @@
 
 Lune 是一个个人使用的原生 Android 聊天客户端。Cynthia Core 在服务端维护一条连续的私人对话，可以嵌入 Cynthia Gateway。比如，早上在手机里说“下午去面试”，下午从另一个绑定的私聊入口发“结束啦”，同一个角色可以接着早上的话聊。回到手机，两边的消息都在这条对话里。
 
-**Android 0.9.0** · **服务端 0.9.0** · [总架构图](docs/02-architecture.md#当前架构) · [多 Agent 协作](docs/08-collaboration.md) · [安卓使用与构建](android/README.md) · [服务端演练](deploy/systemd/README.md) · [验收记录](docs/07-roadmap.md)
+**Android 0.9.1** · **服务端 0.9.0** · [总架构图](docs/02-architecture.md#当前架构) · [多 Agent 协作](docs/08-collaboration.md) · [安卓使用与构建](android/README.md) · [服务端演练](deploy/systemd/README.md) · [验收记录](docs/07-roadmap.md)
 
 ![聊天、生活、设置之间滑动的实心胶囊](docs/preview/tabs.gif)
 
@@ -38,7 +38,7 @@ cd android
 
 安装 `android/app/build/outputs/apk/preview/app-preview.apk`，最低支持 Android 8.0。预览版使用构建机器的调试证书，覆盖升级需要相同签名。签名文件不在仓库中。
 
-- **聊天**　点气泡旁的心形展开自定义标签里的心声，点四角星展开网关返回的公开思考摘要。点最新一轮用量查看输入、输出和缓存命中。照片可以从气泡原位放大。
+- **聊天**　轻点气泡展开操作，再点收起。点右上角的心形展开自定义标签里的心声，点四角星展开网关返回的公开思考摘要。点最新一轮用量查看输入、输出和缓存命中。照片可以从气泡原位放大。
 - **生活**　阅读网关日记，查看心情变化、活动足迹和计划。健康数据按需授权，放入草稿后由用户决定是否发送。
 - **设置**　管理设备连接、模型、工具权限、后台预算、联系渠道、字体及主题。开启手机通知和允许服务端主动发送是两项独立设置。
 

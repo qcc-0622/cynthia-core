@@ -2,7 +2,7 @@
 
 [返回设计索引](../README.md) · [部署边界](06-operations.md)
 
-**当前基线**　Android 0.9.0，服务端 0.9.0。[架构图](02-architecture.md) · [多 Agent 协作](08-collaboration.md) · [当前交接](../.agent/HANDOFF.md)
+**当前基线**　Android 0.9.1，服务端 0.9.0。[架构图](02-architecture.md) · [多 Agent 协作](08-collaboration.md) · [当前交接](../.agent/HANDOFF.md)
 
 下表沿用最初的阶段编号，实际进度以各项验收和下方按日期记录的结果为准。历史名称 CCR 指现在的 Lune。文档、模拟通过、隔离集成通过和正式启用分开记录。未连接生产服务。
 
@@ -290,3 +290,11 @@ Core v7 完整测试连续两次各 118 项通过，格式检查 2 项通过。�
 - 在仓库根目录运行 `python -B -m unittest discover -v`，260 项通过，包含从 v17 到 v22 的迁移及重复启动检查。
 - Android 使用 JDK 17、SDK 37 和 Build Tools 36.0.0。在 android 目录运行 `./gradlew :app:assembleDebug :app:testDebugUnitTest`，21 项常规测试通过。只有 LoopbackTest 需要临时服务，在上文的回环命令中单独通过。离线卡片测试覆盖点击选项、展开工具和跳过，Robolectric 截图在 `app/build/reports/screens/ASK.png` 与 `JOURNAL.png`。
 - `./gradlew :app:assemblePreview` 通过。使用 Build Tools 36.0.0 的 apksigner 和 aapt 验证预览包为 app.ccr.mobile 0.9.0（版本号 11），证书 SHA-256 与权限声明和工作区 0.8.2 预览包相同。
+
+## 0.9.1 聊天气泡
+
+以 `24fcfd8` 为基线，仅调整 Android 界面和交互。服务端仍为 0.9.0，数据库和协议保持不变。
+
+- 轻触任一气泡展开操作栏，同一时间只选中一条消息。操作栏展开和收起分别用 190 ms、150 ms。右上角的星标和心形只开合各自的内容。较长的心声随动画帧调整滚动位置，展开后保留原消息与起始段落。
+- Android 14 Robolectric 覆盖小屏大字号和 420 × 933 dp。检查复制正文不含心声、取消删除不改变历史、气泡间切换、展开思考与心声、长内容开头可见、折叠后消息回位和图片转场。运行 `./gradlew :app:testDebugUnitTest --tests '*ScreenTest' --tests '*MotionTest'`。截图在 `app/build/reports/screens`，查看 CHAT、BUBBLE_ACTIONS、ACTIONS_CLOSED 和 BOTH。
+- 运行 `python -B -m unittest discover -v`，260 项通过。运行 `./gradlew :app:assemblePreview`，预览包为 0.9.1（12）。用 apksigner 和 aapt 确认与 0.9.0 预览版证书和权限声明相同。尚未在真机验证触控体验与流畅度。
