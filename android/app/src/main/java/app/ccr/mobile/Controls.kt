@@ -47,8 +47,6 @@ private fun Obj.update(settings: Obj) = buildJsonObject {
     Toggle("上游余额不足时暂停",draft.yes("balance_guard"),draft.yes("enabled")) {
         draft=draft.with("balance_guard",JsonPrimitive(it))
     }
-    if (draft.yes("balance_guard")) Txt("余额监控缺失、过期或低于网关提醒线时，跳过对应上游。",13,Muted)
-    Txt("只影响后台任务。摘要保持原轮询池。未配置费用上限的模型在限额开启后暂停。",13,Muted,Modifier.padding(vertical=10.dp))
     OptionsRow("计价单位",currency,listOf("CNY","credits")) { currency=it }
     InfoLine("今日已用（含预留）",usage.long("day").money()+" "+unit)
     InfoLine("本月已用（含预留）",usage.long("month").money()+" "+unit)
@@ -64,7 +62,6 @@ private fun Obj.update(settings: Obj) = buildJsonObject {
         InfoLine(labels[item.str("purpose")].orEmpty(),reason)
     }
     Heading("总额与分项日限额")
-    Txt("按北京时间零点结算。限额开启时，填 0 即暂停对应任务。前台聊天不受影响。",13,Muted)
     val fields = remember(currency,data.long("revision")) {
         mutableStateMapOf<String,String>().apply { labels.keys.forEach { put(it,limits.long(it).money()) } }
     }
@@ -86,7 +83,10 @@ private fun Obj.update(settings: Obj) = buildJsonObject {
     val models=data.rows("routes").filter { it.str("unit")==currency }
     if(models.isEmpty()) Txt("此单位尚未配置上限",14,Muted)
     models.forEach { Entry(it.str("model"),it.long("amount").money()+" "+unit,hint=labels[it.str("purpose")].orEmpty()) }
-    if(confirm) Confirm("更新后台预算？",if(draft.yes("enabled")) "人民币与积分的设置将一起保存，下一次后台调用开始生效。" else "关闭后将不再按金额限制后台调用。",
+    // Money consequences live in the confirmation instead of standing text on the page.
+    if(confirm) Confirm("更新后台预算？",if(draft.yes("enabled")) "人民币与积分的设置将一起保存，下一次后台调用开始生效。" +
+        "限额按北京时间零点结算，填 0 会暂停对应后台任务，未配置费用上限的模型也会暂停。前台聊天不受影响。"
+        else "关闭后将不再按金额限制后台调用。",
         {confirm=false}) { s.control("controls",data.update(draft)) }
 }
 
@@ -109,9 +109,9 @@ private fun Obj.update(settings: Obj) = buildJsonObject {
         val state=when {
             !tool.yes("available") -> "网关未授权或离线"
             tool.str("risk")=="write" -> "逐次审批"
-            else -> "只读"
+            else -> ""
         }
-        Toggle("$text · $state",name !in disabled,!s.controlling && data.isNotEmpty()) { pending=name }
+        Toggle(if (state.isEmpty()) text else "$text · $state",name !in disabled,!s.controlling && data.isNotEmpty()) { pending=name }
     }
     pending?.let { name ->
         val off=name !in disabled
@@ -147,7 +147,9 @@ private fun Obj.update(settings: Obj) = buildJsonObject {
             put("approval_id",proposal.str("approval_id")); put("approve",grant)
         })
     }
-    AlertDialog(onDismissRequest={decide(false)},title={Text("允许这一次写入？")},
+    // Only the explicit buttons decide. A stray tap outside or a back gesture must not reject the write.
+    AlertDialog(onDismissRequest={},title={Text("允许这一次写入？")},
+        properties=androidx.compose.ui.window.DialogProperties(dismissOnClickOutside=false,dismissOnBackPress=false),
         text={Text(proposal.str("name")+"\n"+proposal.obj("args").str("text")+"\n超时将自动拒绝。")},
         confirmButton={TextButton(onClick={decide(true)},enabled=!s.controlling){Text("仅允许本次")}},
         dismissButton={TextButton(onClick={decide(false)},enabled=!s.controlling){Text("拒绝")}})
@@ -164,7 +166,6 @@ private fun Obj.update(settings: Obj) = buildJsonObject {
     var choice by remember(last?.id, state) { mutableStateOf("") }
     if(state.isNotEmpty()) {
         Entry(if(state.yes("paused")) "恢复记忆" else "暂停记忆") {choice="pause"}
-        Txt("暂停会取消待写入的记忆和相关后台任务，已投递内容不会删除。",13,Muted)
     }
     val activity=last?.let { s.data("turns/${it.turn}/activity") } ?: empty
     val memory=activity.obj("memory")
@@ -182,7 +183,7 @@ private fun Obj.update(settings: Obj) = buildJsonObject {
     }
     if(choice=="pause") {
         val paused=state.yes("paused")
-        Confirm(if(paused) "恢复记忆？" else "暂停记忆？",if(paused) "从新消息开始生效。" else "待写入内容会跳过，正在投递的内容可能已被接收。",
+        Confirm(if(paused) "恢复记忆？" else "暂停记忆？",if(paused) "从新消息开始生效。" else "会取消待写入的记忆和相关后台任务，正在投递的内容可能已被接收，已投递内容不会删除。",
             {choice=""}) {s.control("memory",buildJsonObject {put("paused",!paused)})}
     }
     if(choice=="skip" && last!=null) Confirm("跳过这次写入？","已发出的请求无法撤回。",{choice=""}) {
@@ -195,7 +196,6 @@ private fun Obj.update(settings: Obj) = buildJsonObject {
     if(rows.isEmpty()) return
     Heading("最近回复的缓存")
     var expanded by remember { mutableStateOf(false) }
-    Txt("从新到旧，按当前选中的回复版本统计。",13,Muted)
     rows.take(if(expanded) 30 else 3).forEach { r ->
         val state=when {
             r.long("input")>s.high -> "偏高"

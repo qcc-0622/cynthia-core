@@ -115,7 +115,6 @@ import kotlinx.serialization.json.*
         }
         Screen.CHANNELS -> {
             Heading("由他决定")
-            Txt("每次只选一个可用渠道，也可以等待。未允许发送的渠道只做演练。",15,Muted)
             if (channels.isEmpty()) Problem(s,"life/channels")
             if (out.str("model").isBlank()) Entry("先选择主动决策模型") { s.go(Screen.MODELS) }
             Heading("可选渠道")
@@ -135,7 +134,6 @@ import kotlinx.serialization.json.*
             Heading("允许主动发送")
             if (routes.isEmpty()) Txt("网关尚未开启发送，仅生成草稿。",14,Muted)
             else {
-                if (s.demo) Txt("本机演示，不会发送消息。",14,Muted)
                 if (out.str("draft_model").isBlank()) Entry("先选择主动草稿模型") { s.go(Screen.MODELS) }
                 routes.forEach { name ->
                     Toggle(channel(name),name in deliver,name in deliver ||
@@ -147,7 +145,6 @@ import kotlinx.serialization.json.*
             Heading("隐私")
             Entry("私密内容",out.strings("private_channels").joinToString("、") { channel(it) }.ifBlank { "无" },Lucide.Lock)
             Toggle("允许稍后回看",out.yes("planning")) {contact("planning",JsonPrimitive(it))}
-            Txt("收到新消息后，原计划自动取消。",13,Muted,Modifier.padding(vertical=14.dp))
             Entry("主动联系记录",icon=Lucide.History) {s.go(Screen.CONTACT)}
         }
         Screen.MODELS -> {
@@ -155,7 +152,6 @@ import kotlinx.serialization.json.*
             Entry("主聊天",models.str("chat_model","网关指定"),Lucide.MessageCircle)
             if (models.isEmpty()) Problem(s,"life/models")
             Heading("后台任务")
-            Txt("每项单独选择。可用模型由网关提供。",14,Muted,Modifier.padding(bottom=10.dp))
             OptionsRow("心情分析",cfg.str("mood_model","规则"), listOf("规则")+models.strings("models")) {
                 update("mood_model",if(it=="规则") JsonNull else JsonPrimitive(it))
             }
@@ -171,7 +167,7 @@ import kotlinx.serialization.json.*
                 }
             }
             Heading("滚动摘要")
-            Entry("摘要池","网关轮询",Lucide.Layers,"由网关选择可用上游。")
+            Entry("摘要池","网关轮询",Lucide.Layers)
         }
         else -> Unit
     }

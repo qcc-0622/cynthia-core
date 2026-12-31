@@ -36,9 +36,9 @@ import java.time.*
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-@Composable fun ColumnScope.Chat(s: CompanionState, keyboard: Boolean, state: LazyListState,
-                                 expanded: MutableMap<String,Boolean>) {
-    val pick = rememberPicker(s)
+@Composable fun Chat(s: CompanionState, keyboard: Boolean, state: LazyListState,
+                     expanded: MutableMap<String,Boolean>) {
+    val chrome = LocalChrome.current
     val last = s.latest
     val notes = s.data("life/mood").rows("notes").associate { it.str("message_id") to it.str("label") }
     val history = s.lines.asReversed()
@@ -53,23 +53,23 @@ import java.util.Locale
         if (opening) expanded[key] = true else expanded.remove(key)
         reveal = scope.launch { state.keepNoteVisible("msg-" + id, opening) }
     }
-    LaunchedEffect(s.lines.lastOrNull()?.id, keyboard, draft, s.plus) {
+    LaunchedEffect(s.lines.lastOrNull()?.id, keyboard, draft, s.plus, chrome.bottom) {
         if (nearBottom || s.lines.lastOrNull()?.mine == true) state.scrollToItem(0)
     }
-    if (s.sync.isNotBlank()) {
-        Txt(s.sync + " · 点此重连", 13, Accent, Modifier.align(Alignment.CenterHorizontally)
-            .clickable { s.reconnect++ }.padding(6.dp))
-    }
-    Box(Modifier.fillMaxWidth().weight(1f)) {
+    // The list fills the screen; the header and the input dock float over it.
+    Box(Modifier.fillMaxSize().glassSource()) {
+        if (s.painting) androidx.compose.foundation.Image(
+            androidx.compose.ui.res.painterResource(R.drawable.lune_painting), null,
+            Modifier.fillMaxSize(), contentScale=androidx.compose.ui.layout.ContentScale.Crop, alpha=.4f)
         LazyColumn(Modifier.fillMaxSize().padding(horizontal=12.dp), state, reverseLayout=true,
             verticalArrangement = Arrangement.spacedBy(if (s.compact) 9.dp else 15.dp, Alignment.Top),
-            contentPadding = PaddingValues(vertical = 12.dp)) {
+            contentPadding = PaddingValues(top = chrome.top + 8.dp, bottom = chrome.bottom + 8.dp)) {
             if (!draft.isNullOrEmpty() || s.workingTurn.isNotEmpty() || s.sending) {
                 item(key="typing") {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Art(0, Modifier.size(s.avatars.dp))
                         val visible = remember(draft,s.thoughtTag) { draft.orEmpty().livePreview(s.thoughtTag) }
-                        SelectionContainer { Txt(visible, s.size, Muted, Modifier.padding(horizontal=12.dp)) }
+                        SelectionContainer { Txt(visible, s.size, Muted, Modifier.padding(horizontal=12.dp).chip(s.painting)) }
                     }
                 }
             }
@@ -81,19 +81,20 @@ import java.util.Locale
                         val day = remember(line.time, zone) { line.day(zone) }
                         val earlier = remember(previous?.time, zone) { previous?.day(zone) }
                         if (day != null && day != earlier) {
-                            DateDivider(day.format(dayLabel), Modifier.padding(bottom = 9.dp))
+                            DateDivider(day.format(dayLabel), Modifier.padding(bottom = 9.dp), s.painting)
                         }
                     }
                     if (line.proactive) Txt("主动来信  ·  " + channel(line.source.substringAfter(':')),12,Accent,
-                        Modifier.padding(start=(s.avatars+10).dp,top=5.dp,bottom=3.dp))
+                        Modifier.padding(start=(s.avatars+10).dp,top=5.dp,bottom=3.dp).chip(s.painting))
                     val heartKey = "$key/heart"
                     Bubble(s, line, expanded[key] == true, expanded[heartKey] == true,
-                        { flip(line.id,heartKey) }) {
+                        { flip(line.id,heartKey) }, actions = true) {
                         flip(line.id,key)
                     }
                     notes[line.id]?.takeIf { s.settings.yes("show_notes") || !s.demo }?.let { note ->
-                        Row(Modifier.padding(start=(s.avatars+10).dp)
-                            .clickable { s.sheet = Sheet.MOOD }.padding(vertical=3.dp),
+                        Row(Modifier.padding(start=(s.avatars+10).dp).chip(s.painting)
+                            .clickable(onClickLabel="此刻的心情") { s.sheet = Sheet.MOOD }
+                            .padding(vertical=3.dp),
                             verticalAlignment=Alignment.CenterVertically) {
                             Icon(Lucide.Activity, null, Modifier.size(14.dp), tint=Accent)
                             Spacer(Modifier.width(5.dp))
@@ -107,30 +108,56 @@ import java.util.Locale
                             else -> ""
                         }
                         Txt("↑ ${last.count("input")}    ↓ ${last.count("output")}    命中 ${last.pct("cache_ratio")}$alert  ›",
-                            13, if (alert.isBlank()) Muted else Color(0xffa04a4e),
-                            Modifier.padding(start=(s.avatars + 7).dp).clickable { s.sheet = Sheet.USAGE }
+                            13, if (alert.isBlank()) Muted else MaterialTheme.colorScheme.error,
+                            Modifier.padding(start=(s.avatars + 7).dp).chip(s.painting).clickable { s.sheet = Sheet.USAGE }
                                 .padding(vertical=5.dp))
                     }
                 }
             }
             if (s.more) item { TextButton(onClick = s::older) { Text(if (s.loadingOlder) "读取中…" else "更早的消息") } }
             if (s.demo) item {
-                DateDivider("离线演示  ·  June 14, Sunday", Modifier.clickable { s.go(Screen.CONNECT) })
+                DateDivider("June 14, Sunday", Modifier, s.painting)
             }
         }
         if (!nearBottom) {
-            Surface(Modifier.align(Alignment.BottomCenter).padding(6.dp), shape=CircleShape,
-                color=Color.White, shadowElevation=4.dp) {
+            Surface(Modifier.align(Alignment.BottomCenter).padding(bottom = chrome.bottom + 6.dp), shape=CircleShape,
+                color=Card, border=BorderStroke(1.dp, Rule)) {
                 Glyph(Lucide.ArrowDown, "回到最新") { scope.launch { state.animateScrollToItem(0) } }
             }
         }
     }
-    DraftExtras(s)
-    Composer(s, keyboard)
-    AnimatedVisibility(s.plus,
-        enter=expandVertically(tween(240),expandFrom=Alignment.Top)+fadeIn(tween(160)),
-        exit=shrinkVertically(tween(180),shrinkTowards=Alignment.Top)+fadeOut(tween(120))) {
-        QuickActions(s,pick)
+}
+
+// The one place that says the app is offline or out of sync. Tapping it
+// opens the gateway connection or retries.
+@Composable fun SyncNotice(s: CompanionState) {
+    val text = when {
+        s.sync.isNotBlank() -> s.sync + " · 点此重连"
+        s.demo -> "离线演示"
+        else -> return
+    }
+    Box(Modifier.fillMaxWidth(), Alignment.Center) {
+        Txt(text, 13, Accent, Modifier.background(Card, CircleShape).border(1.dp, Rule, CircleShape)
+            .clickable(onClickLabel = if (s.sync.isNotBlank()) "重连" else "连接网关") {
+                if (s.sync.isNotBlank()) s.reconnect++ else s.go(Screen.CONNECT)
+            }.heightIn(min=32.dp).padding(horizontal=12.dp, vertical=5.dp))
+    }
+}
+
+@Composable fun ChatDock(s: CompanionState, keyboard: Boolean) {
+    val pick = rememberPicker(s)
+    Column(Modifier.fillMaxWidth()) {
+        DraftExtras(s)
+        Composer(s, keyboard)
+        AnimatedVisibility(s.plus,
+            enter=expandVertically(tween(240),expandFrom=Alignment.Top)+fadeIn(tween(160)),
+            exit=shrinkVertically(tween(180),shrinkTowards=Alignment.Top)+fadeOut(tween(120))) {
+            // The menu floats over messages, so it needs its own opaque card.
+            Box(Modifier.padding(horizontal=12.dp).background(Card, RoundedCornerShape(8.dp))
+                .border(1.dp, Rule, RoundedCornerShape(8.dp))) {
+                QuickActions(s,pick)
+            }
+        }
     }
 }
 
@@ -148,7 +175,7 @@ import java.util.Locale
                         focus.clearFocus()
                         if (route != null) s.go(route) else { s.plus=false; pick(label) }
                     }, horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box(Modifier.size(48.dp).background(Blush, RoundedCornerShape(15.dp)), Alignment.Center) {
+                        Box(Modifier.size(48.dp).background(Blush, RoundedCornerShape(8.dp)), Alignment.Center) {
                             Icon(icon, label, Modifier.size(21.dp))
                         }
                         Txt(label, 14, modifier=Modifier.padding(top=4.dp))
@@ -169,7 +196,8 @@ private suspend fun LazyListState.keepNoteVisible(key: String, opening: Boolean)
             .distinctUntilChangedBy { it?.size }
             .collect { item ->
                 if (item == null) return@collect
-                val limit = layoutInfo.viewportEndOffset - layoutInfo.beforeContentPadding
+                // The far edge of a reversed list sits under the floating header.
+                val limit = layoutInfo.viewportEndOffset - layoutInfo.afterContentPadding
                 val shift = if (opening) (item.offset + item.size - limit).coerceAtLeast(0)
                     else (item.offset - minOf(0, limit-item.size)).coerceAtMost(0)
                 if (shift != 0) scrollBy(shift.toFloat())
@@ -179,16 +207,21 @@ private suspend fun LazyListState.keepNoteVisible(key: String, opening: Boolean)
 
 private val dayLabel = DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日  EEEE", Locale.CHINA)
 
-@Composable private fun DateDivider(text: String, modifier: Modifier) {
+// Small text that sits straight on the painting gets a solid chip to keep 4.5:1 contrast.
+@Composable fun Modifier.chip(on: Boolean): Modifier =
+    if (on) background(Paper, RoundedCornerShape(8.dp)).padding(horizontal=6.dp) else this
+
+@Composable private fun DateDivider(text: String, modifier: Modifier, painting: Boolean) {
     Row(modifier.fillMaxWidth().padding(horizontal=14.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f)) { DividerLine() }
-        Txt(text, 13, Accent, Modifier.padding(horizontal=14.dp), italic=true)
+        Txt(text, 13, Accent, Modifier.padding(horizontal=14.dp).chip(painting), italic=true)
         Box(Modifier.weight(1f)) { DividerLine() }
     }
 }
 
 @Composable fun Bubble(s: CompanionState, line: Line, open: Boolean,
-                       heartOpen: Boolean = false, flipHeart: () -> Unit = {}, toggle: () -> Unit) {
+                       heartOpen: Boolean = false, flipHeart: () -> Unit = {}, actions: Boolean = false,
+                       toggle: () -> Unit) {
     val mine = line.mine
     val text = remember(line, s.thoughtTag) { line.present(s.thoughtTag) }
     val hasHeart = text.notes.isNotEmpty()
@@ -205,9 +238,10 @@ private val dayLabel = DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日  EEEE",
         Column(Modifier.weight(1f, fill=false).padding(start=if (mine) 30.dp else 0.dp,
             end=if (mine || hasHeart || hasSummary) 0.dp else 30.dp)) {
             Row(verticalAlignment=Alignment.Bottom) {
-                val decorated = Modifier.clip(shape).background(if (mine) Blush else Color.White.copy(alpha=.72f))
-                    .then(if (!mine) Modifier.border(.75.dp, Accent.copy(alpha=.35f), shape) else Modifier)
-                Column(Modifier.weight(1f,fill=false).then(decorated).combinedClickable(
+                val decorated = Modifier.clip(shape).background(bubbleFill(if (mine) Blush else Card))
+                    .then(if (!mine) Modifier.border(1.dp, Rule, shape) else Modifier)
+                // Long-press belongs to text selection; the actions row and tap reach the rest.
+                Column(Modifier.weight(1f,fill=false).then(decorated).clickable(
                         onClickLabel=when {
                             hasSummary -> "切换摘要"
                             hasHeart -> "切换手写思考"
@@ -219,8 +253,7 @@ private val dayLabel = DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日  EEEE",
                                 hasHeart -> flipHeart()
                                 else -> s.actions(line)
                             }
-                        },
-                        onLongClickLabel="消息操作", onLongClick={ s.actions(line) }
+                        }
                     ).padding(horizontal=11.dp,vertical=5.dp)) {
                     if (mine && line.replyTo.isNotEmpty()) {
                         val ref = s.lines.find { it.id == line.replyTo }
@@ -230,15 +263,18 @@ private val dayLabel = DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日  EEEE",
                         PhotoThumbnail(s,line)
                         Spacer(Modifier.height(4.dp))
                     } else if (line.attachment.isNotEmpty()) Txt("▧  " + line.attachment.str("name"),14,Accent,lines=1)
-                    Txt(text.preview, s.size)
+                    QuotableText({ picked -> line.quoteRef(s.thoughtTag, picked)?.let { s.quoteSelection(line, it) } }) {
+                        Txt(text.preview, s.size)
+                    }
                 }
                 if (hasSummary) NoteMark(NoteKind.Summary,open,toggle)
                 if (hasHeart) NoteMark(NoteKind.Heart,heartOpen,flipHeart)
             }
             key(line.version, s.thoughtTag) {
-                if (hasSummary) InlineNote(NoteKind.Summary,open,listOf(line.summary),toggle=toggle)
-                if (hasHeart) InlineNote(NoteKind.Heart,heartOpen,text.notes,text.unfinished,flipHeart)
+                if (hasSummary) InlineNote(NoteKind.Summary,open,listOf(line.summary),solid=s.painting,toggle=toggle)
+                if (hasHeart) InlineNote(NoteKind.Heart,heartOpen,text.notes,text.unfinished,s.painting,flipHeart)
             }
+            if (actions && !mine) ReplyActions(s, line, text.preview)
         }
         if (mine) {
             Spacer(Modifier.width(8.dp))
@@ -252,9 +288,12 @@ private val dayLabel = DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日  EEEE",
     val controller = LocalSoftwareKeyboardController.current
     val dictate = rememberDictation(s)
     var active by remember { mutableStateOf(false) }
-    val expanded = !s.plus && (active || keyboard || s.composing.isNotEmpty())
-    val corner by animateDpAsState(if (expanded) 25.dp else 32.dp, tween(185))
-    val shape = RoundedCornerShape(corner)
+    // Collapse to the pill once a message is on its way, and whenever the
+    // keyboard closes on an empty field. The + menu keeps it collapsed.
+    val expanded = !s.plus && (active || (s.composing.isNotEmpty() && !s.sending))
+    LaunchedEffect(keyboard) { if (!keyboard && s.composing.isEmpty()) focus.clearFocus() }
+    // 28dp is a full pill at the collapsed height and stays soft when expanded.
+    val shape = RoundedCornerShape(28.dp)
     val addAngle by animateFloatAsState(if (s.plus) 45f else 0f, tween(210))
     fun clear() { focus.clearFocus(); controller?.hide() }
     val add: @Composable () -> Unit = {
@@ -272,17 +311,17 @@ private val dayLabel = DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日  EEEE",
         Box(Modifier.padding(end=5.dp).size(37.dp).clip(CircleShape).background(Accent)
             .clickable {
                 if (busy) s.stopReply()
-                else if (hasText) { s.plus = false; s.send() }
+                else if (hasText) { s.plus = false; s.send(); clear() }
                 else { clear(); s.sheet=Sheet.VOICE }
             }, Alignment.Center) {
             Icon(if (busy) Lucide.Square else if (hasText) Lucide.ArrowUp else Lucide.AudioLines,
                 if (busy) "停止回复" else if (hasText) "发送" else "语音",
-                Modifier.size(20.dp), tint=Color.White)
+                Modifier.size(20.dp), tint=MaterialTheme.colorScheme.onPrimary)
         }
     }
-    Surface(Modifier.padding(horizontal=12.dp, vertical=6.dp).fillMaxWidth(), shape=shape,
-        shadowElevation=6.dp, color=Color.White, border=BorderStroke(.7.dp, Rule)) {
-        Column(Modifier.animateContentSize(tween(190)).padding(4.dp)) {
+    Surface(Modifier.padding(horizontal=12.dp, vertical=6.dp).fillMaxWidth().glassFill(shape), shape=shape,
+        color=Color.Transparent, border=BorderStroke(1.dp, Rule)) {
+        Column(Modifier.animateContentSize(tween(220, easing=FastOutSlowInEasing)).padding(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (!expanded) add()
                 BasicTextField(s.composing, { s.composing = it }, Modifier.weight(1f)
@@ -292,7 +331,7 @@ private val dayLabel = DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日  EEEE",
                     textStyle=LocalTextStyle.current.copy(fontSize=s.size.sp, lineHeight=(s.size * 1.45f).sp),
                     decorationBox={ field ->
                         Box {
-                            if (s.composing.isEmpty()) Txt(if (s.demo) "离线演示…" else "写点什么…", s.size, Muted, lines=1)
+                            if (s.composing.isEmpty()) Txt("写点什么…", s.size, Muted, lines=1)
                             field()
                         }
                     })
@@ -308,5 +347,53 @@ private val dayLabel = DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日  EEEE",
                 }
             }
         }
+    }
+}
+
+private val clockLabel = DateTimeFormatter.ofPattern("HH:mm", Locale.CHINA)
+
+@Composable private fun MiniAction(icon: ImageVector, name: String, enabled: Boolean = true, click: () -> Unit) {
+    Box(Modifier.size(48.dp).clip(CircleShape).clickable(enabled=enabled, onClickLabel=name, role=androidx.compose.ui.semantics.Role.Button, onClick=click),
+        Alignment.Center) {
+        Icon(icon, name, Modifier.size(16.dp), tint=if (enabled) Muted else Muted.copy(alpha=.4f))
+    }
+}
+
+// A permanent, quiet row under each reply: time, copy, regenerate, delete and more.
+@Composable private fun ReplyActions(s: CompanionState, line: Line, text: String) {
+    val clipboard = androidx.compose.ui.platform.LocalClipboard.current
+    val scope = rememberCoroutineScope()
+    var confirm by remember { mutableStateOf("") }
+    val zone = ZoneId.systemDefault()
+    val clock = remember(line.time) {
+        runCatching { Instant.parse(line.time).atZone(zone).format(clockLabel) }.getOrNull()
+    }
+    Row(Modifier.padding(start=(s.avatars - 6).dp).then(if (s.painting) Modifier.background(Paper, CircleShape) else Modifier),
+        verticalAlignment=Alignment.CenterVertically) {
+        if (clock != null) Txt(clock, 12, Muted, Modifier.padding(start=10.dp, end=4.dp))
+        MiniAction(Lucide.Copy, "复制") {
+            scope.launch {
+                clipboard.setClipEntry(androidx.compose.ui.platform.ClipEntry(android.content.ClipData.newPlainText("Lune", text)))
+            }
+            s.tell("已复制")
+        }
+        if (line == s.lines.lastOrNull() && !line.proactive) MiniAction(Lucide.RotateCcw, "重新生成", s.canAct) { confirm = "regenerate" }
+        MiniAction(Lucide.Trash2, "删除整轮对话", s.canAct) { confirm = "delete" }
+        MiniAction(Lucide.Ellipsis, "更多消息操作") { s.actions(line) }
+    }
+    if (confirm.isNotEmpty()) {
+        val regenerate = confirm == "regenerate"
+        AlertDialog(onDismissRequest={ confirm="" },
+            title={ Text(if (regenerate) "重新生成回复？" else "删除整轮对话") },
+            text={ Text(when {
+                regenerate && s.demo -> "仅修改本次演示。"
+                regenerate -> "这会重新调用网关模型，可能产生费用。原回复保留在版本列表中。"
+                else -> "这会从共享对话删除这一轮问答、附件和所有回复版本，已执行的工具和已投递的记忆不会撤回。"
+            }) },
+            confirmButton={ TextButton(onClick={
+                confirm=""
+                if (regenerate) s.regenerate(line) else s.remove(line)
+            }) { Text(if (regenerate) "确认" else "确认删除") } },
+            dismissButton={ TextButton(onClick={ confirm="" }) { Text("取消") } })
     }
 }

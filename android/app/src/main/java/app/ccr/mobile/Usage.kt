@@ -110,10 +110,11 @@ fun Obj.cash() = num("cost")?.let { "¥%.2f".format(Locale.US, it) } ?: "—"
             val accent = Accent
             val max = hours.maxOf { it.num("cost") ?: 0.0 }.coerceAtLeast(.0001)
             Txt("柱形 · 花费       折线 · 缓存命中率", 13, Accent)
+            val rule = Rule
             Canvas(Modifier.fillMaxWidth().height(150.dp).padding(vertical=12.dp)) {
                 val step = size.width/24
                 repeat(5) { i ->
-                    drawLine(Rule, Offset(0f,size.height*i/4), Offset(size.width,size.height*i/4), 1.dp.toPx())
+                    drawLine(rule, Offset(0f,size.height*i/4), Offset(size.width,size.height*i/4), 1.dp.toPx())
                 }
                 var previous: Offset? = null
                 hours.take(24).forEachIndexed { i,h ->
@@ -172,5 +173,4 @@ fun Obj.cash() = num("cost")?.let { "¥%.2f".format(Locale.US, it) } ?: "—"
             }
         }) { Text("保存") }
     }
-    Txt("超出常用范围时，在最新回复下标注偏高或偏低。",13,Muted,Modifier.padding(top=10.dp))
 }

@@ -1,0 +1,6 @@
+<!-- Android 13 themed icon: the crescent silhouette only, inside the safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#FF000000" android:pathData="M72,65 C63,78 43,75 40,57 C38,41 47,31 57,31 C63,31 69,34 72,39 L73,28 C66,26 61,25 55,25 C38,25 27,38 28,55 C29,74 49,83 63,76 C68,74 71,71 74,66Z" />
+</vector>

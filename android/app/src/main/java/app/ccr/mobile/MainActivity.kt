@@ -9,6 +9,8 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.*
@@ -24,6 +26,7 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.*
@@ -55,21 +58,78 @@ class MainActivity : ComponentActivity() {
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val bars = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.BLACK)
+        val bars = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
         enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
         setContent { Cynthia(state) }
     }
 }
 
-val Ink = Color(0xff292329)
-val Muted = Color(0xff756674)
-val Paper = Color(0xfffbf8fb)
-val Rule = Color(0xffe7dfe6)
-val palette = listOf(0xffab767a, 0xff936985, 0xff85739c, 0xff6c8372, 0xff987859, 0xff677795).map { Color(it) }
+// Lotus palette: tokens map onto the Material color scheme so light and dark share one set of names.
+val Ink: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.onSurface
+val Muted: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.onSurfaceVariant
+val Paper: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.background
+val Card: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.surface
+val Rule: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.outlineVariant
+val LotusLight = lightColorScheme(
+    primary = Color(0xff975569), onPrimary = Color.White,
+    background = Color(0xffeceef2), onBackground = Color(0xff2b3140),
+    surface = Color(0xfff6f7f9), onSurface = Color(0xff2b3140),
+    surfaceVariant = Color(0xffe3e6ec), onSurfaceVariant = Color(0xff545c6c),
+    secondaryContainer = Color(0xffeddfe6), onSecondaryContainer = Color(0xff2b3140),
+    tertiaryContainer = Color(0xffe7ece9), onTertiaryContainer = Color(0xff2b3140),
+    outline = Color(0xff747c8c), outlineVariant = Color(0xffd4d9e1),
+    error = Color(0xffa04a4e),
+    surfaceContainerLowest = Color(0xfff6f7f9), surfaceContainerLow = Color(0xfff6f7f9),
+    surfaceContainer = Color(0xfff6f7f9), surfaceContainerHigh = Color(0xfff6f7f9),
+    surfaceContainerHighest = Color(0xffe3e6ec),
+)
+val LotusDark = darkColorScheme(
+    primary = Color(0xffdba3b6), onPrimary = Color(0xff2a1c22),
+    background = Color(0xff191c23), onBackground = Color(0xffe4e7ee),
+    surface = Color(0xff242833), onSurface = Color(0xffe4e7ee),
+    surfaceVariant = Color(0xff2e333e), onSurfaceVariant = Color(0xffa2a9b8),
+    secondaryContainer = Color(0xff3a2d36), onSecondaryContainer = Color(0xffe4e7ee),
+    tertiaryContainer = Color(0xff263029), onTertiaryContainer = Color(0xffe4e7ee),
+    outline = Color(0xff7c8596), outlineVariant = Color(0xff333845),
+    error = Color(0xffe8a0a3),
+    surfaceContainerLowest = Color(0xff242833), surfaceContainerLow = Color(0xff242833),
+    surfaceContainer = Color(0xff242833), surfaceContainerHigh = Color(0xff242833),
+    surfaceContainerHighest = Color(0xff2e333e),
+)
+// Bubbles and cards use 8dp; the input bar and icon buttons stay round.
+val LotusShapes = Shapes(extraSmall = RoundedCornerShape(4.dp), small = RoundedCornerShape(8.dp),
+    medium = RoundedCornerShape(8.dp), large = RoundedCornerShape(8.dp), extraLarge = RoundedCornerShape(8.dp))
+// Titles keep the bundled serif. Body and bubbles use the system CJK sans
+// (Noto Sans CJK on AOSP, the vendor font on vivo), which adds nothing to the APK.
 val face = FontFamily(Font(R.font.ccr_serif))
+val bodyFace = FontFamily.SansSerif
+private fun Typography.withFamily(family: FontFamily) = Typography(
+    displayLarge = displayLarge.copy(fontFamily=family),
+    displayMedium = displayMedium.copy(fontFamily=family),
+    displaySmall = displaySmall.copy(fontFamily=family),
+    headlineLarge = headlineLarge.copy(fontFamily=family),
+    headlineMedium = headlineMedium.copy(fontFamily=family),
+    headlineSmall = headlineSmall.copy(fontFamily=family),
+    titleLarge = titleLarge.copy(fontFamily=family),
+    titleMedium = titleMedium.copy(fontFamily=family),
+    titleSmall = titleSmall.copy(fontFamily=family),
+    bodyLarge = bodyLarge.copy(fontFamily=family),
+    bodyMedium = bodyMedium.copy(fontFamily=family),
+    bodySmall = bodySmall.copy(fontFamily=family),
+    labelLarge = labelLarge.copy(fontFamily=family),
+    labelMedium = labelMedium.copy(fontFamily=family),
+    labelSmall = labelSmall.copy(fontFamily=family))
 val Accent: Color @Composable get() = MaterialTheme.colorScheme.primary
 val Blush: Color @Composable get() = MaterialTheme.colorScheme.secondaryContainer
 val LocalArt = staticCompositionLocalOf<ImageBitmap> { error("No art") }
+
+// Heights of the floating chrome that overlays page content, so lists can pad
+// themselves and notices can sit above the input bar.
+class Chrome {
+    var top by mutableStateOf(0.dp)
+    var bottom by mutableStateOf(0.dp)
+}
+val LocalChrome = staticCompositionLocalOf { Chrome() }
 
 @Composable fun Art(index: Int, modifier: Modifier) {
     val image = LocalArt.current
@@ -80,7 +140,8 @@ val LocalArt = staticCompositionLocalOf<ImageBitmap> { error("No art") }
         else -> IntOffset(627, 627)
     }
     val side = if (index < 2) 490 else 627
-    Canvas(if (index < 2) modifier.clip(CircleShape) else modifier) {
+    // Clip before the caller's modifiers so press feedback follows the circle.
+    Canvas(if (index < 2) Modifier.clip(CircleShape).then(modifier) else modifier) {
         drawImage(image, srcOffset = pos, srcSize = IntSize(side, side),
             dstSize = IntSize(size.width.toInt(), size.height.toInt()))
     }
@@ -88,8 +149,9 @@ val LocalArt = staticCompositionLocalOf<ImageBitmap> { error("No art") }
 
 @Composable fun Txt(text: String, sp: Int = 16, color: Color = Ink,
                     modifier: Modifier = Modifier, strong: Boolean = false,
-                    lines: Int = Int.MAX_VALUE, italic: Boolean = false) {
+                    lines: Int = Int.MAX_VALUE, italic: Boolean = false, family: FontFamily? = null) {
     Text(text, modifier, color, fontSize = sp.sp, fontStyle = if (italic) FontStyle.Italic else FontStyle.Normal,
+        fontFamily = family,
         fontWeight = if (strong) FontWeight.SemiBold else FontWeight.Normal,
         lineHeight = (sp * 1.47f).sp, maxLines = lines, overflow = TextOverflow.Ellipsis)
 }
@@ -99,8 +161,8 @@ val LocalArt = staticCompositionLocalOf<ImageBitmap> { error("No art") }
     }
 }
 @Composable fun Pill(click: (() -> Unit)? = null, body: @Composable RowScope.() -> Unit) {
-    Row(Modifier.shadow(7.dp, CircleShape, spotColor = Accent.copy(alpha=.42f), ambientColor = Accent.copy(alpha=.24f))
-        .background(Color.White.copy(alpha=.93f), CircleShape).clip(CircleShape)
+    // Opaque so messages scrolling underneath never show through; a hairline replaces the tinted glow.
+    Row(Modifier.glassFill(CircleShape).border(1.dp, Rule, CircleShape).clip(CircleShape)
         .then(if (click != null) Modifier.clickable(onClick = click) else Modifier)
         .heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center, content = body)
@@ -108,9 +170,7 @@ val LocalArt = staticCompositionLocalOf<ImageBitmap> { error("No art") }
 @Composable fun DividerLine() = HorizontalDivider(color = Rule, thickness = .7.dp)
 @Composable fun Heading(text: String) {
     Row(Modifier.padding(top = 21.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Txt(text, 18, strong = true)
-        Spacer(Modifier.width(14.dp))
-        DividerLine()
+        Txt(text, 18, strong = true, family = face)
     }
 }
 @Composable fun Entry(label: String, value: String = "", icon: ImageVector? = null,
@@ -133,10 +193,10 @@ val LocalArt = staticCompositionLocalOf<ImageBitmap> { error("No art") }
         DividerLine()
     }
 }
-@Composable fun Header(s: CompanionState, page: Screen) {
+@Composable fun Header(s: CompanionState, page: Screen, modifier: Modifier = Modifier) {
     val chat = page == Screen.CHAT
     val root = chat || page in lifeTabs || page == Screen.SETTINGS
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp)) {
+    BoxWithConstraints(modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp)) {
         val narrow = maxWidth < 360.dp || androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.25f
         Box(Modifier.align(Alignment.CenterStart)) {
             if (chat) Pill { Glyph(Lucide.ChartLine, "缓存监控") { s.go(Screen.CACHE) } }
@@ -146,7 +206,7 @@ val LocalArt = staticCompositionLocalOf<ImageBitmap> { error("No art") }
             Pill(if (chat) ({ s.go(Screen.MODELS) }) else null) {
                 Spacer(Modifier.width(if (narrow) 11.dp else 20.dp))
                 Txt(page.label, if(narrow) 16 else 18, modifier=Modifier.widthIn(max=(this@BoxWithConstraints.maxWidth-146.dp).coerceAtLeast(0.dp)),
-                    strong = !chat, lines=1)
+                    strong = !chat, lines=1, family = face)
                 if (chat) Icon(Lucide.ChevronDown, null, Modifier.padding(start=6.dp).size(15.dp))
                 Spacer(Modifier.width(if (narrow) 11.dp else 20.dp))
             }
@@ -201,17 +261,18 @@ private fun Screen.tab() = when (this) {
         drawRoundRect(color,Offset(left,(size.height-h)/2f),Size(slot-2*gap+stretch,h),
             CornerRadius(h/2f),blendMode=blend)
     }
+    val ink = Ink
+    val card = Card
     Box(Modifier.fillMaxWidth().padding(top=2.dp,bottom=4.dp), contentAlignment=Alignment.Center) {
         Row(Modifier.width(232.dp).height(52.dp)
-            .shadow(8.dp,CircleShape,spotColor=Ink.copy(alpha=.36f))
-            .background(Color.White,CircleShape).border(.6.dp,Rule,CircleShape)
+            .background(card,CircleShape).border(1.dp,Rule,CircleShape)
             .padding(horizontal=8.dp)
-            .drawBehind { capsule(Ink,BlendMode.SrcOver) }
+            .drawBehind { capsule(ink,BlendMode.SrcOver) }
             // Only the parts of each icon under the moving capsule turn white.
             .graphicsLayer { compositingStrategy=CompositingStrategy.Offscreen }
             .drawWithContent {
                 drawContent()
-                capsule(Color.White,BlendMode.SrcAtop)
+                capsule(card,BlendMode.SrcAtop)
             }) {
             items.forEachIndexed { i, (screen, icon) ->
                 val selected = i == index
@@ -257,35 +318,57 @@ private fun AnimatedContentTransitionScope<Screen?>.stackMotion(back: Boolean, d
     return (enter togetherWith exit).apply { targetContentZIndex=depth.toFloat() }.using(null)
 }
 
-@Composable private fun ColumnScope.Pages(s: CompanionState, keyboard: Boolean) {
+@Composable private fun Pages(s: CompanionState, keyboard: Boolean) {
     val list = rememberLazyListState()
     val expanded = remember(s.thoughtTag) { mutableStateMapOf<String, Boolean>() }
     val scrolls = remember { mutableMapOf<Screen, ScrollState>() }
     val detail = s.page.takeIf { it.tab() < 0 }
     val stack = updateTransition(detail, label="页面层级")
-    Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().background(Color.Black)) {
+    val chrome = LocalChrome.current
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val haze = dev.chrisbanes.haze.rememberHazeState()
+    CompositionLocalProvider(LocalHaze provides haze.takeIf { s.glass }) {
+    Box(Modifier.fillMaxSize().clipToBounds().background(Color.Black)) {
         stack.AnimatedContent(Modifier.fillMaxSize(),
             transitionSpec={ stackMotion(s.returning || targetState == null,s.depth) }) { child ->
             val visible = child == detail
-            Column(Modifier.fillMaxSize().background(Paper)
+            Box(Modifier.fillMaxSize().background(Paper)
                 .then(if (visible) Modifier else Modifier.clearAndSetSemantics {})) {
                 if (child == null) {
-                    AnimatedContent(s.rootPage, Modifier.weight(1f).fillMaxWidth(),
+                    AnimatedContent(s.rootPage, Modifier.fillMaxSize(),
                         transitionSpec={ pageMotion() },
                         contentKey={ if (it in lifeTabs) Screen.TODAY else it }, label="底部导航") { page ->
-                        Column(Modifier.fillMaxSize().then(if (page == s.rootPage) Modifier
+                        Box(Modifier.fillMaxSize().then(if (page == s.rootPage) Modifier
                             else Modifier.clearAndSetSemantics {})) {
-                            Header(s,page)
-                            if (page == Screen.CHAT) Chat(s,keyboard,list,expanded)
-                            else PageBody(s,page,scrolls)
+                            if (page == Screen.CHAT) {
+                                Chat(s,keyboard,list,expanded)
+                                Column(Modifier.align(Alignment.TopCenter).fillMaxWidth()
+                                    .onSizeChanged { chrome.top = with(density) { it.height.toDp() } }) {
+                                    StatusBand()
+                                    Header(s,page)
+                                    SyncNotice(s)
+                                }
+                            } else Column(Modifier.fillMaxSize()) {
+                                StatusBand()
+                                Header(s,page)
+                                PageBody(s,page,scrolls,chrome.bottom)
+                            }
                         }
                     }
-                    AnimatedVisibility(!keyboard,
-                        enter=expandVertically(tween(195))+fadeIn(tween(160)),
-                        exit=shrinkVertically(tween(150))+fadeOut(tween(110))) { Tabs(s) }
-                } else {
+                    // Input bar and bottom navigation float over the page.
+                    Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                        .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
+                        .onSizeChanged { chrome.bottom = with(density) { it.height.toDp() } }) {
+                        AnimatedVisibility(s.rootPage == Screen.CHAT,
+                            enter=fadeIn(tween(190)), exit=fadeOut(tween(140))) { ChatDock(s,keyboard) }
+                        AnimatedVisibility(!keyboard,
+                            enter=expandVertically(tween(195))+fadeIn(tween(160)),
+                            exit=shrinkVertically(tween(150))+fadeOut(tween(110))) { Tabs(s) }
+                    }
+                } else Column(Modifier.fillMaxSize().imePadding()) {
+                    StatusBand()
                     Header(s,child)
-                    PageBody(s,child,scrolls)
+                    PageBody(s,child,scrolls,0.dp,Modifier.navigationBarsPadding())
                 }
             }
         }
@@ -296,18 +379,22 @@ private fun AnimatedContentTransitionScope<Screen?>.stackMotion(back: Boolean, d
             })
         }
     }
+    }
+}
+
+// A flat strip behind the status bar keeps the system icons readable over scrolled content.
+@Composable fun StatusBand() {
+    Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).background(Paper))
 }
 
 @Composable private fun ColumnScope.PageBody(s: CompanionState, page: Screen,
-                                             scrolls: MutableMap<Screen, ScrollState>) {
+                                             scrolls: MutableMap<Screen, ScrollState>,
+                                             bottom: Dp, modifier: Modifier = Modifier) {
     key(if (page == Screen.DIARY) s.article else "") {
         val scroll = if (page == Screen.DIARY) rememberScrollState()
             else scrolls.getOrPut(page) { ScrollState(0) }
-        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll)
-            .padding(horizontal=19.dp).padding(bottom=24.dp)) {
-            if (s.demo && page != Screen.CONNECT && page != Screen.STYLE)
-                Txt("离线演示", 12, Accent, Modifier.align(Alignment.CenterHorizontally)
-                    .clickable { s.go(Screen.CONNECT) }.padding(3.dp))
+        Column(Modifier.weight(1f).fillMaxWidth().then(modifier).verticalScroll(scroll)
+            .padding(horizontal=19.dp).padding(bottom=24.dp + bottom)) {
             when (page) {
                 in lifeTabs -> {
                     LifeTabs(s,page)
@@ -324,11 +411,34 @@ private fun AnimatedContentTransitionScope<Screen?>.stackMotion(back: Boolean, d
     }
 }
 
+// One quiet notice pill above the input bar. Each notice fades in, stays
+// about 2.5 seconds and fades out; a newer one replaces it.
+@Composable private fun Notice(s: CompanionState, modifier: Modifier) {
+    var text by remember { mutableStateOf("") }
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(s) {
+        s.notices.collectLatest {
+            if (shown) { shown = false; kotlinx.coroutines.delay(150) }
+            text = it
+            shown = true
+            kotlinx.coroutines.delay(2500)
+            shown = false
+        }
+    }
+    val chrome = LocalChrome.current
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val floor = if (s.page.tab() >= 0) chrome.bottom
+        else with(density) { WindowInsets.navigationBars.union(WindowInsets.ime).getBottom(this).toDp() }
+    AnimatedVisibility(shown, modifier.padding(start=24.dp, end=24.dp, bottom=floor + 12.dp),
+        enter=fadeIn(tween(180)), exit=fadeOut(tween(220))) {
+        Txt(text, 14, Ink, Modifier.background(Card, CircleShape).border(1.dp, Rule, CircleShape)
+            .padding(horizontal=16.dp, vertical=9.dp)
+            .semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite }, lines=3)
+    }
+}
+
 @Composable fun Cynthia(s: CompanionState) {
-    val accent = palette[s.tint]
-    val colors = lightColorScheme(primary = accent, onPrimary = Color.White, background = Paper,
-        surface = Paper, onSurface = Ink, secondaryContainer = androidx.compose.ui.graphics.lerp(Paper, accent, .155f))
-    val snackbar = remember { SnackbarHostState() }
+    val colors = if (androidx.compose.foundation.isSystemInDarkTheme()) LotusDark else LotusLight
     val lifecycle = LocalLifecycleOwner.current
     val ctx = androidx.compose.ui.platform.LocalContext.current
     DisposableEffect(lifecycle,s.page,s.api) {
@@ -349,22 +459,24 @@ private fun AnimatedContentTransitionScope<Screen?>.stackMotion(back: Boolean, d
         lifecycle.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { s.watch() }
     }
     LaunchedEffect(s.session, s.page, s.article) { if (s.ready) s.loadPage() }
-    LaunchedEffect(s) { s.notices.collectLatest { snackbar.showSnackbar(it) } }
     BackHandler(s.page != Screen.CHAT || s.plus) { s.back() }
-    MaterialTheme(colorScheme = colors) {
+    val family = if (s.serif) face else bodyFace
+    MaterialTheme(colorScheme = colors, shapes = LotusShapes, typography = remember(family) { Typography().withFamily(family) }) {
         CompositionLocalProvider(LocalArt provides ImageBitmap.imageResource(R.drawable.cameos),
-            LocalTextStyle provides TextStyle(fontFamily = if (s.serif) face else FontFamily.SansSerif, color = Ink)) {
-            Box(Modifier.fillMaxSize().background(Paper).safeDrawingPadding().imePadding()) {
+            LocalChrome provides remember { Chrome() },
+            LocalIndication provides SoftPress,
+            LocalTextStyle provides TextStyle(fontFamily = family, color = Ink)) {
+            Box(Modifier.fillMaxSize().background(Paper)
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
                 if (!s.ready) return@Box
                 key(s.session) {
                     val keyboard = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
-                    Column(Modifier.fillMaxSize()) {
-                        Pages(s,keyboard)
-                    }
+                    Pages(s,keyboard)
                     key(s.workingTurn,s.workingAttempt) { Approval(s) }
-                    SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
+                    Notice(s, Modifier.align(Alignment.BottomCenter))
                     s.sheet?.let {
                         ModalBottomSheet(onDismissRequest = { s.sheet = null }, containerColor = Paper,
+                            shape = RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp),
                             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded=true)) {
                             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
                                 .padding(horizontal=22.dp).padding(bottom=15.dp)) {

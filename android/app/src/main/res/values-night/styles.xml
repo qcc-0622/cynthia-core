@@ -1,0 +1,7 @@
+<resources>
+    <style name="CCR" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#191C23</item>
+        <item name="android:colorAccent">#DBA3B6</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>

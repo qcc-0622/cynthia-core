@@ -15,7 +15,7 @@ fun thoughtName(input: String): String? {
 
 class ThoughtTag(val name: String) {
     init { require(validName.matches(name)) }
-    private val marker = Regex("[<＜](/?)" + Regex.escape(name) + "[>＞]", RegexOption.IGNORE_CASE)
+    internal val marker = Regex("[<＜](/?)" + Regex.escape(name) + "[>＞]", RegexOption.IGNORE_CASE)
 
     fun parse(raw: String, streaming: Boolean = false): ThoughtText {
         if ('<' !in raw && '＜' !in raw) return ThoughtText(raw)

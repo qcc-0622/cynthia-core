@@ -170,8 +170,7 @@ fun Line.spoken(tag: ThoughtTag?) = if (mine || proactive) "" else present(tag).
         Txt(status,15,Accent,Modifier.padding(vertical=12.dp))
         if (words.isNotEmpty()) Txt(words,15,Muted,lines=3)
         if (answer.isNotEmpty()) Txt(answer,17,modifier=Modifier.padding(vertical=10.dp),lines=6)
-        Txt("开始后，识别到的文字会自动发送到当前对话。朗读结束后继续听。系统语音服务可能联网。",13,Muted,Modifier.padding(vertical=12.dp))
-        if (s.demo) Txt("离线演示 · 使用本机示例回复",13,Muted)
+        Spacer(Modifier.height(12.dp))
         Row(verticalAlignment=Alignment.CenterVertically) {
             Button(onClick={
                 if (active) stop("已暂停")

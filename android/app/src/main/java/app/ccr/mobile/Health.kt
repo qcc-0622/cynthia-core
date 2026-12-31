@@ -108,7 +108,6 @@ private object DeviceHealth {
     }
     val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { refresh() }
     Heading("健康连接")
-    Txt("只在你点击时读取。步数按本地日期统计，其他项目取最近 24 小时。未授权或缺失的项目会略过。",14,Muted)
     if (supported) {
         Button(onClick={permission.launch(readPermissions.toTypedArray())},enabled=!busy,
             modifier=Modifier.padding(vertical=12.dp)) { Text(if(busy)"读取中…" else "授权并读取") }
@@ -126,18 +125,24 @@ private object DeviceHealth {
     val fields=readings?.details().orEmpty()
     if (fields.isNotEmpty()) {
         fields.forEach { Entry(it.first,it.second) }
-        Txt("只在本页暂存。发送后将进入共享聊天，网关可能把它写入记忆。",13,Muted,Modifier.padding(vertical=12.dp))
-        Button(onClick={
+        var confirmShare by remember { mutableStateOf(false) }
+        fun share() {
             if (s.upload!=null || s.replacement!=null || s.pending!=null || s.sending) s.tell("请先处理聊天草稿")
             else {
                 s.composing=listOf(s.composing,status,fields.joinToString("，"){it.first+" "+it.second})
                     .filter { it.isNotBlank() }.joinToString("\n")
                 s.go(Screen.CHAT)
             }
-        }) { Text("放入输入框") }
+        }
+        // The privacy consequence is confirmed once instead of standing on the page.
+        Button(onClick={ if (s.pref("healthShareSeen",0)==1) share() else confirmShare=true },
+            modifier=Modifier.padding(vertical=12.dp)) { Text("放入输入框") }
+        if (confirmShare) AlertDialog(onDismissRequest={confirmShare=false},title={Text("健康数据会进入聊天")},
+            text={Text("发送后会进入共享聊天，网关可能把它写入记忆。")},
+            confirmButton={TextButton(onClick={confirmShare=false; s.save("healthShareSeen",1); share()}) {Text("继续")}},
+            dismissButton={TextButton(onClick={confirmShare=false}) {Text("取消")}})
     }
     Heading("华为手环")
-    Txt("手环已写入健康连接时可直接读取。网关单独配置华为授权后，也可通过网关读取云端数据。",14,Muted)
     val gate = s.api
     if (gate != null) Entry("读取华为运动健康","经网关") {
         if (!busy) scope.launch {

@@ -17,6 +17,8 @@ import androidx.compose.ui.unit.*
 import com.composables.icons.lucide.*
 import kotlinx.serialization.json.*
 
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.text.KeyboardOptions
@@ -50,7 +52,11 @@ import androidx.compose.foundation.text.KeyboardOptions
 @Composable fun Toggle(name: String, enabled: Boolean, canEdit: Boolean = true, set: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min=51.dp),verticalAlignment=Alignment.CenterVertically) {
         Txt(name, modifier=Modifier.weight(1f))
-        Switch(checked=enabled,onCheckedChange=set,enabled=canEdit,modifier=Modifier.scale(.84f))
+        // Off state: track drawn on the surface with the 2dp outline border, so it reads as a control.
+        Switch(checked=enabled,onCheckedChange=set,enabled=canEdit,modifier=Modifier.scale(.84f)
+            .semantics { contentDescription = name },
+            colors=SwitchDefaults.colors(uncheckedTrackColor=Card,uncheckedBorderColor=MaterialTheme.colorScheme.outline,
+                uncheckedThumbColor=MaterialTheme.colorScheme.outline))
     }
     DividerLine()
 }
@@ -102,12 +108,11 @@ import androidx.compose.foundation.text.KeyboardOptions
         Screen.TOOLS -> {
             ToolControls(s)
             Heading("网关 MCP")
-            Txt("工具由网关执行。这里显示最新一轮的调用记录。",14,Muted)
             if (s.demo) {
-                Entry("日记","只读",Lucide.BookOpen) { s.go(Screen.JOURNAL) }
-                Entry("长期记忆","只读",Lucide.Brain) { s.go(Screen.MEMORY) }
-                Entry("天气","只读",Lucide.Cloud)
-                Entry("日历","只读",Lucide.Calendar)
+                Entry("日记",icon=Lucide.BookOpen) { s.go(Screen.JOURNAL) }
+                Entry("长期记忆",icon=Lucide.Brain) { s.go(Screen.MEMORY) }
+                Entry("天气",icon=Lucide.Cloud)
+                Entry("日历",icon=Lucide.Calendar)
             } else {
                 val id = s.lines.lastOrNull { !it.mine && !it.proactive }?.turn
                 val path = "turns/$id/activity"
@@ -118,11 +123,10 @@ import androidx.compose.foundation.text.KeyboardOptions
         }
         Screen.MEMORY -> {
             Heading("Ombre")
-            Txt("长期记忆由网关管理",15,Muted)
             if (s.demo) {
                 Heading("最近一次召回")
                 Txt("“她说过，白色洋桔梗开起来，像皱巴巴的信纸。”",17,modifier=Modifier
-                    .background(Blush,RoundedCornerShape(12.dp)).padding(20.dp))
+                    .background(Blush,RoundedCornerShape(8.dp)).padding(20.dp))
                 Entry("查看关联对话", icon=Lucide.MessageCircle) {s.go(Screen.CHAT)}
             }
             val state = s.data("memory")
@@ -140,21 +144,14 @@ import androidx.compose.foundation.text.KeyboardOptions
 
 @Composable private fun Appearance(s: CompanionState) {
     Column(Modifier.fillMaxWidth().padding(vertical=10.dp).background(Blush.copy(alpha=.45f),
-        RoundedCornerShape(14.dp)).padding(14.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+        RoundedCornerShape(8.dp)).padding(14.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
         Bubble(s,Line("u","",1,true,"我到家啦。",1),false) {}
         Bubble(s,Line("a","",2,false,"面试还顺利吗？",1),false) {}
     }
     ThoughtPreferences(s)
-    Entry("主题色",listOf("藕粉","烟灰粉紫","雾紫","鼠尾草","燕麦","蓝灰")[s.tint])
-    Row(Modifier.fillMaxWidth().padding(vertical=12.dp),horizontalArrangement=Arrangement.SpaceBetween) {
-        palette.forEachIndexed { i,c ->
-            Box(Modifier.size(39.dp).clip(CircleShape).background(c.copy(alpha=if (i==s.tint) .85f else .42f))
-                .clickable {s.tint=i; s.save("tint",i)},Alignment.Center) {
-                if (i==s.tint) Icon(Lucide.Check, "选中",tint=Color.White)
-            }
-        }
-    }
     Toggle("宋体正文",s.serif) {s.serif=it;s.save("serif",if(it)1 else 0)}
+    Toggle("画作背景",s.painting) {s.painting=it;s.save("painting",if(it)1 else 0)}
+    Toggle("液态玻璃",s.glass) {s.glass=it;s.save("glass",if(it)1 else 0)}
     InfoLine("字号","${s.size} sp")
     Slider(s.size.toFloat(),{ s.size=kotlin.math.round(it).toInt() },valueRange=14f..23f,
         steps=8,onValueChangeFinished={s.save("size",s.size)})
@@ -186,9 +183,7 @@ import androidx.compose.foundation.text.KeyboardOptions
                 Txt("请用字母、汉字或下划线开头，最多 32 个字符。还可使用数字、点和短横线。",13,Muted)
             } else if (enabled) {
                 Txt("<$name>写在这里的心声</$name>",14,Accent,Modifier.padding(vertical=10.dp))
-                Txt("请让模型在回复中使用这对标签。点爱心展开，星标仍显示原有摘要。",14,Muted)
             }
-            Txt("仅影响这台手机的显示。更换或关闭标签后，旧标签及内容会以原文显示。",13,Muted,Modifier.padding(top=9.dp))
             TextButton(onClick={value="heart"; enabled=true}) { Text("恢复默认标签") }
         }
     },confirmButton={
@@ -206,7 +201,7 @@ import androidx.compose.foundation.text.KeyboardOptions
     var remove by remember { mutableStateOf(false) }
     Art(2,Modifier.size(108.dp))
     Txt("连接 Cynthia",23,strong=true)
-    Txt("请输入网关的设备接口根地址，内嵌模式需包含 /api/companion。",14,Muted,Modifier.padding(vertical=10.dp))
+    Spacer(Modifier.height(10.dp))
     OutlinedTextField(address,{address=it;result=""},Modifier.fillMaxWidth(),label={Text("网关地址")},
         placeholder={Text("https://example.com/api/companion")},singleLine=true,
         keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Uri),enabled=!s.connecting)
@@ -214,8 +209,7 @@ import androidx.compose.foundation.text.KeyboardOptions
     OutlinedTextField(token,{token=it;result=""},Modifier.fillMaxWidth(),label={Text("设备凭证")},
         singleLine=true,visualTransformation=PasswordVisualTransformation(),
         keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password),enabled=!s.connecting)
-    Txt("请使用专为 Lune 签发的设备凭证。凭证在本机加密保存，聊天记录不写入本机数据库。",14,Muted,
-        Modifier.padding(vertical=14.dp))
+    Spacer(Modifier.height(14.dp))
     val ok = address.isNotBlank() && token.isNotBlank() && !s.connecting && !s.sending
     OutlinedButton(onClick={s.connect(address,token,false) {result=it}},Modifier.fillMaxWidth(),enabled=ok) {Text("测试连接")}
     if (s.connecting || result.isNotEmpty()) Txt(if(s.connecting)"正在验证…" else result,15,Accent)

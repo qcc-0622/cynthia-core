@@ -39,7 +39,9 @@ class CompanionState(app: Application) : AndroidViewModel(app) {
     var compact by mutableStateOf(pref("compact", 1) == 1)
     var avatars by mutableIntStateOf(pref("avatars", 32))
     var displayUsage by mutableStateOf(pref("usage", 1) == 1)
-    var serif by mutableStateOf(pref("serif", 1) == 1)
+    var serif by mutableStateOf(pref("serif", 0) == 1)
+    var painting by mutableStateOf(pref("painting", 0) == 1)
+    var glass by mutableStateOf(pref("glass", 0) == 1)
     var low by mutableIntStateOf(pref("low", 30000))
     var high by mutableIntStateOf(pref("high", 34000))
     val notices = MutableSharedFlow<String>(extraBufferCapacity = 8)
@@ -87,7 +89,19 @@ class CompanionState(app: Application) : AndroidViewModel(app) {
     var composing by mutableStateOf("")
     var pending by mutableStateOf<Pending?>(null)
     var selected by mutableStateOf<Line?>(null)
-    var quote by mutableStateOf<Line?>(null)
+    private var quoted by mutableStateOf<Line?>(null)
+    /** The message being replied to. Setting it directly quotes the whole message. */
+    var quote: Line?
+        get() = quoted
+        set(value) { quoted = value; quotePart = null }
+    /** A selected span of [quote], kept on the client until the server stores sentence quotes. */
+    var quotePart by mutableStateOf<QuoteRef?>(null)
+        private set
+    fun quoteSelection(line: Line, ref: QuoteRef) {
+        replacement = null
+        quote = line
+        quotePart = ref
+    }
     var replacement by mutableStateOf<Line?>(null)
     var upload by mutableStateOf<Obj?>(null)
     var reading by mutableStateOf(false)
@@ -389,6 +403,11 @@ class CompanionState(app: Application) : AndroidViewModel(app) {
         if (demo) {
             if (demoReplies.isEmpty()) demoReplies = listOf(line.body)
         } else load("turns/${line.turn}/answers")
+    }
+
+    fun regenerate(line: Line) {
+        if (demo && demoReplies.isEmpty() && line == lines.lastOrNull()) demoReplies = listOf(line.body)
+        answer(line)
     }
 
     fun answer(line: Line, target: Long? = null) {

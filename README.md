@@ -2,7 +2,7 @@
 
 Lune 是一个个人使用的原生 Android 聊天客户端。Cynthia Core 在服务端维护一条连续的私人对话，可以嵌入 Cynthia Gateway。比如，早上在手机里说“下午去面试”，下午从另一个绑定的私聊入口发“结束啦”，同一个角色可以接着早上的话聊。回到手机，两边的消息都在这条对话里。
 
-**Android 0.8.2** · **服务端 0.8.0** · [总架构图](docs/02-architecture.md#当前架构) · [多 Agent 协作](docs/08-collaboration.md) · [安卓使用与构建](android/README.md) · [服务端演练](deploy/systemd/README.md) · [验收记录](docs/07-roadmap.md)
+**Android 0.9.0** · **服务端 0.8.0** · [总架构图](docs/02-architecture.md#当前架构) · [多 Agent 协作](docs/08-collaboration.md) · [安卓使用与构建](android/README.md) · [服务端演练](deploy/systemd/README.md) · [验收记录](docs/07-roadmap.md)
 
 ![聊天、生活、设置之间滑动的实心胶囊](docs/preview/tabs.gif)
 
